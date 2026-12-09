@@ -160,6 +160,12 @@ function formatReadableDate(dateStr: string): string {
   });
 }
 
+function formatDDMMYYYY(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-');
+  if (!y || !m || !d) return dateStr;
+  return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
+}
+
 function formatReadableMonth(monthStr: string): string {
   const [y, m] = monthStr.split('-').map(Number);
   if (!y || !m) return monthStr;
@@ -222,6 +228,7 @@ function CourtBookingWorkspace() {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getTodayStr().slice(0, 7));
   const [monthlyCourtFilter, setMonthlyCourtFilter] = useState<'ALL' | CourtId>('ALL');
   const [monthlyStatusFilter, setMonthlyStatusFilter] = useState<'ALL' | 'active' | 'rain_cancelled'>('ALL');
+  const [monthlyPlayerFilter, setMonthlyPlayerFilter] = useState<string>('ALL');
   const [editingMonthlyPlayerId, setEditingMonthlyPlayerId] = useState<string | null>(null);
   const [monthlyOverrideInput, setMonthlyOverrideInput] = useState<string>('');
   const [monthlyNoteInput, setMonthlyNoteInput] = useState<string>('');
@@ -389,6 +396,24 @@ function CourtBookingWorkspace() {
     return bookings.filter((b) => b.month === selectedMonth);
   }, [bookings, selectedMonth]);
 
+  const monthlyBookingPlayers = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of bookingsInSelectedMonth) {
+      if (!map.has(b.playerId)) {
+        map.set(b.playerId, b.playerName);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([playerId, playerName]) => ({ playerId, playerName }))
+      .sort((a, b) => a.playerName.localeCompare(b.playerName));
+  }, [bookingsInSelectedMonth]);
+
+  const effectiveMonthlyPlayerFilter =
+    monthlyPlayerFilter === 'ALL' ||
+    monthlyBookingPlayers.some((p) => p.playerId === monthlyPlayerFilter)
+      ? monthlyPlayerFilter
+      : 'ALL';
+
   const filteredMonthlyBookings = useMemo(() => {
     const slotOrder = new Map<SlotId, number>(
       DEFAULT_SLOTS.map((s, index) => [s.slotId, index])
@@ -398,6 +423,9 @@ function CourtBookingWorkspace() {
       .filter((b) => {
         if (monthlyCourtFilter !== 'ALL' && b.courtId !== monthlyCourtFilter) return false;
         if (monthlyStatusFilter !== 'ALL' && b.status !== monthlyStatusFilter) return false;
+        if (effectiveMonthlyPlayerFilter !== 'ALL' && b.playerId !== effectiveMonthlyPlayerFilter) {
+          return false;
+        }
         return true;
       })
       .sort((a, b) => {
@@ -413,7 +441,12 @@ function CourtBookingWorkspace() {
 
         return a.slotId.localeCompare(b.slotId);
       });
-  }, [bookingsInSelectedMonth, monthlyCourtFilter, monthlyStatusFilter]);
+  }, [
+    bookingsInSelectedMonth,
+    monthlyCourtFilter,
+    monthlyStatusFilter,
+    effectiveMonthlyPlayerFilter,
+  ]);
 
   interface PlayerMonthlySummary {
     playerId: string;
@@ -576,7 +609,7 @@ function CourtBookingWorkspace() {
       const width = 760;
       const hasCustomOverride = row.overrideTotal >= 0;
       const summaryRows: Array<{ label: string; value: string; highlight?: boolean }> = [
-        { label: 'Billing Period', value: `${formatReadableMonth(selectedMonth)} (${selectedMonth})` },
+        { label: 'Billing Period', value: formatReadableMonth(selectedMonth) },
         { label: 'Active Court Slots Booked', value: `${row.activeSlots} slot${row.activeSlots === 1 ? '' : 's'}` },
         {
           label: 'Rain Cancelled Slots (Waived at MYR 0.00)',
@@ -644,7 +677,7 @@ function CourtBookingWorkspace() {
 
       ctx.fillStyle = '#475569';
       ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('OFFICIAL MONTHLY COURT RENTAL RECEIPT', textStartX, 94);
+      ctx.fillText('OFFICIAL COURT RENTAL RECEIPT', textStartX, 94);
 
       // PAID Stamp on top right
       ctx.save();
@@ -682,7 +715,7 @@ function CourtBookingWorkspace() {
       ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
       ctx.fillText(row.playerName, 48, 169);
       ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(`${row.membershipType} · ${row.membershipCode}`, 48, 211);
+      ctx.fillText(row.membershipType, 48, 211);
 
       ctx.font = 'bold 13px "IBM Plex Mono", monospace';
       ctx.fillText(receiptNo, 430, 169);
@@ -899,20 +932,6 @@ function CourtBookingWorkspace() {
               Admin & Rates
             </button>
           </nav>
-
-          {/* Zone 3: 1 primary iOS tactile action */}
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('booking');
-                setShowAddUserForm(true);
-              }}
-              className="px-4 py-2 text-[14px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer"
-            >
-              + New Player
-            </button>
-          </div>
         </div>
       </header>
 
@@ -1011,35 +1030,20 @@ function CourtBookingWorkspace() {
                           className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
                         />
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="block text-[13px] font-semibold text-slate-700">
-                            Category
-                          </label>
-                          <select
-                            value={newUserType}
-                            onChange={(e) => setNewUserType(e.target.value as MembershipType)}
-                            className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
-                          >
-                            <option value="Team">Team</option>
-                            <option value="Coach">Coach</option>
-                            <option value="Member">Member</option>
-                            <option value="Guest">Guest</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[13px] font-semibold text-slate-700">
-                            Ref Code (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={24}
-                            value={newUserCode}
-                            onChange={(e) => setNewUserCode(e.target.value)}
-                            placeholder="Auto-generated"
-                            className="w-full px-3.5 py-2.5 text-[15px] font-mono ios-field rounded-[14px] min-h-[46px]"
-                          />
-                        </div>
+                      <div className="space-y-1">
+                        <label className="block text-[13px] font-semibold text-slate-700">
+                          Category
+                        </label>
+                        <select
+                          value={newUserType}
+                          onChange={(e) => setNewUserType(e.target.value as MembershipType)}
+                          className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
+                        >
+                          <option value="Team">Team</option>
+                          <option value="Coach">Coach</option>
+                          <option value="Member">Member</option>
+                          <option value="Guest">Guest</option>
+                        </select>
                       </div>
                       <button
                         type="submit"
@@ -1410,7 +1414,7 @@ function CourtBookingWorkspace() {
                                       {existingBooking.playerName}
                                     </div>
 
-                                    {existingBooking.notes && (
+                                    {isRain && existingBooking.notes && (
                                       <p className="text-[13px] text-slate-600 truncate">
                                         {existingBooking.notes}
                                       </p>
@@ -1548,10 +1552,7 @@ function CourtBookingWorkspace() {
                       Selected Billing Month
                     </div>
                     <div className="text-[20px] sm:text-[23px] font-bold font-display tracking-[-0.02em] text-slate-900">
-                      {formatReadableMonth(selectedMonth)}{' '}
-                      <span className="text-[13px] font-mono font-medium text-slate-400">
-                        ({selectedMonth})
-                      </span>
+                      {formatReadableMonth(selectedMonth)}
                     </div>
                   </div>
                   <button
@@ -1657,24 +1658,21 @@ function CourtBookingWorkspace() {
                             key={row.playerId}
                             className="hover:bg-white/60 transition-colors"
                           >
-                            <td className="py-4 px-4 sm:px-5">
-                              <div className="font-semibold text-[16px] text-slate-900">
+                            <td className="py-2 px-4 sm:px-5">
+                              <div className="font-semibold text-[15px] text-slate-900">
                                 {row.playerName}
                               </div>
-                              <div className="text-[13px] text-slate-500">
-                                {row.membershipType} · {row.membershipCode}
-                              </div>
                             </td>
-                            <td className="py-4 px-4 text-right font-mono font-semibold tabular-nums text-slate-900">
+                            <td className="py-2 px-4 text-right font-mono font-semibold tabular-nums text-slate-900">
                               {row.activeSlots}
                             </td>
-                            <td className="py-4 px-4 text-right font-mono font-semibold tabular-nums text-sky-700">
+                            <td className="py-2 px-4 text-right font-mono font-semibold tabular-nums text-sky-700">
                               {row.rainCancelledSlots}
                             </td>
-                            <td className="py-4 px-4 text-right font-mono font-medium tabular-nums text-slate-600">
+                            <td className="py-2 px-4 text-right font-mono font-medium tabular-nums text-slate-600">
                               {formatMYR(row.calculatedTotal)}
                             </td>
-                            <td className="py-4 px-4 text-right font-mono tabular-nums">
+                            <td className="py-2 px-4 text-right font-mono tabular-nums">
                               {isEditing ? (
                                 <div className="inline-flex items-center gap-1.5 justify-end">
                                   <span className="text-[12px] text-slate-500">MYR</span>
@@ -1684,23 +1682,18 @@ function CourtBookingWorkspace() {
                                     step="0.50"
                                     value={monthlyOverrideInput}
                                     onChange={(e) => setMonthlyOverrideInput(e.target.value)}
-                                    className="w-28 px-3 py-1.5 text-right text-[15px] font-mono ios-field rounded-[12px] min-h-[40px]"
+                                    className="w-28 px-2.5 py-1 text-right text-[14px] font-mono ios-field rounded-[10px] min-h-[30px]"
                                   />
                                 </div>
                               ) : (
                                 <div>
-                                  <span className="text-[17px] font-bold text-emerald-900">
+                                  <span className="text-[16px] font-bold text-emerald-900">
                                     {formatMYR(row.finalPayableTotal)}
                                   </span>
-                                  {hasCustomOverride && (
-                                    <div className="text-[11px] font-semibold text-amber-700">
-                                      Admin Adjusted
-                                    </div>
-                                  )}
                                 </div>
                               )}
                             </td>
-                            <td className="py-4 px-4">
+                            <td className="py-2 px-4">
                               {isEditing ? (
                                 <div className="flex flex-col sm:flex-row gap-2">
                                   <select
@@ -1710,7 +1703,7 @@ function CourtBookingWorkspace() {
                                         e.target.value as 'unpaid' | 'paid'
                                       )
                                     }
-                                    className="px-3 py-2 text-[13px] ios-field rounded-[12px] min-h-[40px]"
+                                    className="px-2.5 py-1 text-[13px] ios-field rounded-[10px] min-h-[30px]"
                                   >
                                     <option value="unpaid">Unpaid</option>
                                     <option value="paid">Paid</option>
@@ -1721,7 +1714,7 @@ function CourtBookingWorkspace() {
                                     value={monthlyNoteInput}
                                     onChange={(e) => setMonthlyNoteInput(e.target.value)}
                                     placeholder="Adjustment note..."
-                                    className="px-3 py-2 text-[13px] ios-field rounded-[12px] flex-1 min-h-[40px]"
+                                    className="px-2.5 py-1 text-[13px] ios-field rounded-[10px] flex-1 min-h-[30px]"
                                   />
                                 </div>
                               ) : (
@@ -1744,13 +1737,13 @@ function CourtBookingWorkspace() {
                                 </div>
                               )}
                             </td>
-                            <td className="py-4 px-4 sm:px-5 text-right whitespace-nowrap">
+                            <td className="py-2 px-4 sm:px-5 text-right whitespace-nowrap">
                               {isEditing ? (
                                 <div className="inline-flex items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => handleSaveMonthlyOverride(row, false)}
-                                    className="px-4 py-1.5 text-[13px] font-semibold text-white bg-emerald-700 rounded-full hover:bg-emerald-600 ios-pressable min-h-[40px] cursor-pointer"
+                                    className="px-3.5 py-1 text-[13px] font-semibold text-white bg-emerald-700 rounded-full hover:bg-emerald-600 ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     Save
                                   </button>
@@ -1758,7 +1751,7 @@ function CourtBookingWorkspace() {
                                     <button
                                       type="button"
                                       onClick={() => handleSaveMonthlyOverride(row, true)}
-                                      className="px-3.5 py-1.5 text-[13px] font-medium text-slate-700 bg-slate-900/[0.06] rounded-full hover:bg-slate-900/[0.1] ios-pressable min-h-[40px] cursor-pointer"
+                                      className="px-3 py-1 text-[13px] font-medium text-slate-700 bg-slate-900/[0.06] rounded-full hover:bg-slate-900/[0.1] ios-pressable min-h-[30px] cursor-pointer"
                                       title="Reset to automatic sum"
                                     >
                                       Auto Sum
@@ -1767,7 +1760,7 @@ function CourtBookingWorkspace() {
                                   <button
                                     type="button"
                                     onClick={() => setEditingMonthlyPlayerId(null)}
-                                    className="px-3 py-1.5 text-[13px] font-medium text-slate-500 hover:text-slate-900 min-h-[40px] cursor-pointer"
+                                    className="px-2.5 py-1 text-[13px] font-medium text-slate-500 hover:text-slate-900 min-h-[30px] cursor-pointer"
                                   >
                                     Cancel
                                   </button>
@@ -1778,7 +1771,7 @@ function CourtBookingWorkspace() {
                                     <button
                                       type="button"
                                       onClick={() => setReceiptPlayerId(row.playerId)}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-800 bg-emerald-600/12 hover:bg-emerald-600/18 rounded-full ios-pressable min-h-[40px] cursor-pointer"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-emerald-800 bg-emerald-600/12 hover:bg-emerald-600/18 rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                     >
                                       <FileText className="w-3.5 h-3.5" />
                                       View Receipt
@@ -1787,7 +1780,7 @@ function CourtBookingWorkspace() {
                                   <button
                                     type="button"
                                     onClick={() => startEditMonthlyRow(row)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[40px] cursor-pointer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                     Edit Total
@@ -1818,6 +1811,20 @@ function CourtBookingWorkspace() {
 
                 {/* Authentic iOS 27 Segmented Filter Controls */}
                 <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Filter by Person Booking"
+                    value={effectiveMonthlyPlayerFilter}
+                    onChange={(e) => setMonthlyPlayerFilter(e.target.value)}
+                    className="px-4 py-2 text-[13px] font-semibold text-slate-800 ios-field rounded-full min-h-[44px] cursor-pointer"
+                  >
+                    <option value="ALL">All Persons</option>
+                    {monthlyBookingPlayers.map((p) => (
+                      <option key={p.playerId} value={p.playerId}>
+                        {p.playerName}
+                      </option>
+                    ))}
+                  </select>
+
                   <div className="flex items-center gap-0.5 p-1 ios-segmented rounded-full">
                     {(['ALL', 'Court A', 'Court B'] as const).map((c) => (
                       <button
@@ -1879,29 +1886,29 @@ function CourtBookingWorkspace() {
                         <th className="py-3.5 px-4 sm:px-5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-900/[0.06] text-[15px]">
+                    <tbody className="divide-y divide-slate-900/[0.06] text-[14px]">
                       {filteredMonthlyBookings.map((b) => {
                         const isRain = b.status === 'rain_cancelled';
                         const isEditingFee = editingBookingId === b.id;
 
                         return (
                           <tr key={b.id} className="hover:bg-white/60 transition-colors">
-                            <td className="py-3.5 px-4 sm:px-5 font-mono text-[13px] font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                              {b.date}
+                            <td className="py-2 px-4 sm:px-5 font-mono text-[14px] font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                              {formatDDMMYYYY(b.date)}
                             </td>
-                            <td className="py-3.5 px-4 text-[13px] font-medium text-slate-600 whitespace-nowrap">
+                            <td className="py-2 px-4 text-[14px] font-medium text-slate-600 whitespace-nowrap">
                               {getDayOfWeekName(b.date)}
                             </td>
-                            <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                            <td className="py-2 px-4 text-[14px] font-semibold text-slate-900 whitespace-nowrap">
                               {b.courtId}
                             </td>
-                            <td className="py-3.5 px-4 font-mono text-[13px] font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            <td className="py-2 px-4 font-mono text-[14px] font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                               {b.slotId} hrs
                             </td>
-                            <td className="py-3.5 px-4 font-semibold text-slate-900">
+                            <td className="py-2 px-4 text-[14px] font-semibold text-slate-900">
                               {b.playerName}
                             </td>
-                            <td className="py-3.5 px-4 text-[13px]">
+                            <td className="py-2 px-4 text-[14px]">
                               <span
                                 className={
                                   isRain
@@ -1911,7 +1918,7 @@ function CourtBookingWorkspace() {
                               >
                                 {isRain ? 'Cancelled on Rain (MYR 0.00)' : 'Active Booking'}
                               </span>
-                              {b.notes && (
+                              {isRain && b.notes && (
                                 <>
                                   <span aria-hidden="true" className="text-slate-300">
                                     {' '}
@@ -1921,7 +1928,7 @@ function CourtBookingWorkspace() {
                                 </>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            <td className="py-2 px-4 text-right font-mono text-[14px] tabular-nums whitespace-nowrap">
                               {isEditingFee ? (
                                 <div className="inline-flex items-center gap-1.5 justify-end">
                                   <input
@@ -1930,26 +1937,26 @@ function CourtBookingWorkspace() {
                                     step="0.50"
                                     value={editingBookingFeeInput}
                                     onChange={(e) => setEditingBookingFeeInput(e.target.value)}
-                                    className="w-24 px-2.5 py-1.5 text-right text-[13px] font-mono ios-field rounded-[12px]"
+                                    className="w-24 px-2.5 py-1 text-right text-[14px] font-mono ios-field rounded-[10px] min-h-[30px]"
                                   />
                                   <button
                                     type="button"
                                     onClick={() => handleSaveBookingFee(b.id)}
-                                    className="px-3 py-1.5 text-[13px] font-semibold text-white bg-emerald-700 rounded-full ios-pressable cursor-pointer"
+                                    className="px-3 py-1 text-[14px] font-semibold text-white bg-emerald-700 rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     Save
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setEditingBookingId(null)}
-                                    className="px-2 py-1.5 text-[13px] text-slate-500 cursor-pointer"
+                                    className="px-2 py-1 text-[14px] text-slate-500 min-h-[30px] cursor-pointer"
                                   >
                                     Cancel
                                   </button>
                                 </div>
                               ) : isRain ? (
                                 <div>
-                                  <span className="line-through text-[12px] text-slate-400 mr-1.5">
+                                  <span className="line-through text-[14px] text-slate-400 mr-1.5">
                                     {formatMYR(b.standardFee)}
                                   </span>
                                   <span className="font-bold text-sky-900">MYR 0.00</span>
@@ -1960,12 +1967,12 @@ function CourtBookingWorkspace() {
                                 </span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 sm:px-5 text-right whitespace-nowrap">
+                            <td className="py-2 px-4 sm:px-5 text-right text-[14px] whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={() => toggleRainCancellation(b.id)}
-                                  className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold ios-pressable min-h-[38px] cursor-pointer ${
+                                  className={`px-3 py-1 rounded-full text-[14px] font-semibold ios-pressable min-h-[30px] cursor-pointer ${
                                     isRain
                                       ? 'bg-slate-900/[0.06] text-slate-800 hover:bg-slate-900/[0.1]'
                                       : 'bg-sky-600/12 text-sky-900 hover:bg-sky-600/20'
@@ -1980,7 +1987,7 @@ function CourtBookingWorkspace() {
                                       setEditingBookingId(b.id);
                                       setEditingBookingFeeInput(String(b.fee));
                                     }}
-                                    className="px-3 py-1.5 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[38px] cursor-pointer"
+                                    className="px-3 py-1 text-[14px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     Edit Fee
                                   </button>
@@ -1988,7 +1995,7 @@ function CourtBookingWorkspace() {
                                 <button
                                   type="button"
                                   onClick={() => deleteBooking(b.id)}
-                                  className="w-9 h-9 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer"
+                                  className="w-8 h-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer"
                                   title="Delete booking"
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -2401,112 +2408,6 @@ function CourtBookingWorkspace() {
 
               {/* Right 6 Cols: Monthly Total Overrides + Player Registry */}
               <div className="lg:col-span-6 space-y-5 sm:space-y-6">
-                {/* Monthly Rental Total Override Card */}
-                <section className="ios-glass-panel rounded-[28px] overflow-hidden">
-                  <div className="p-5 sm:p-6 border-b border-slate-900/[0.06] flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.02em] text-slate-900">
-                        Monthly Amount Overrides
-                      </h2>
-                      <p className="text-[13px] sm:text-[14px] text-slate-500 mt-0.5">
-                        Adjust monthly totals payable for {formatReadableMonth(selectedMonth)}.
-                      </p>
-                    </div>
-                    <input
-                      type="month"
-                      value={selectedMonth}
-                      onChange={(e) => {
-                        if (e.target.value) setSelectedMonth(e.target.value);
-                      }}
-                      className="px-3.5 py-2 text-[13px] font-mono font-semibold ios-field rounded-[14px] min-h-[40px]"
-                    />
-                  </div>
-
-                  {monthlyPlayerSummaries.length === 0 ? (
-                    <div className="p-6 text-[14px] text-slate-500">
-                      No active or rain-cancelled rentals in {formatReadableMonth(selectedMonth)}.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-slate-900/[0.06]">
-                      {monthlyPlayerSummaries.map((row) => {
-                        const isEditing = editingMonthlyPlayerId === row.playerId;
-                        return (
-                          <div
-                            key={row.playerId}
-                            className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 hover:bg-white/60 transition-colors"
-                          >
-                            <div>
-                              <div className="text-[16px] font-semibold text-slate-900">
-                                {row.playerName}
-                              </div>
-                              <div className="text-[13px] text-slate-500 font-mono tabular-nums">
-                                {row.activeSlots} active · {row.rainCancelledSlots} rain · Auto:{' '}
-                                {formatMYR(row.calculatedTotal)}
-                              </div>
-                            </div>
-
-                            {isEditing ? (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.50"
-                                  value={monthlyOverrideInput}
-                                  onChange={(e) => setMonthlyOverrideInput(e.target.value)}
-                                  className="w-24 px-2.5 py-1.5 text-[14px] font-mono text-right ios-field rounded-[12px]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleSaveMonthlyOverride(row, false)}
-                                  className="px-3.5 py-1.5 text-[13px] font-semibold text-white bg-emerald-700 rounded-full ios-pressable cursor-pointer"
-                                >
-                                  Save
-                                </button>
-                                {row.overrideTotal >= 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveMonthlyOverride(row, true)}
-                                    className="px-3 py-1.5 text-[13px] font-medium text-slate-700 bg-slate-900/[0.06] rounded-full ios-pressable cursor-pointer"
-                                  >
-                                    Reset
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingMonthlyPlayerId(null)}
-                                  className="px-2.5 py-1.5 text-[13px] text-slate-500 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-3">
-                                <div className="text-right font-mono tabular-nums">
-                                  <div className="text-[16px] font-bold text-emerald-900">
-                                    {formatMYR(row.finalPayableTotal)}
-                                  </div>
-                                  {row.overrideTotal >= 0 && (
-                                    <div className="text-[11px] font-semibold text-amber-700">
-                                      Custom Override
-                                    </div>
-                                  )}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => startEditMonthlyRow(row)}
-                                  className="px-3.5 py-2 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[40px] cursor-pointer"
-                                >
-                                  Edit Total
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-
                 {/* Registered Players Directory */}
                 <section className="ios-glass-panel rounded-[28px] overflow-hidden">
                   <div className="p-5 sm:p-6 border-b border-slate-900/[0.06] space-y-4">
@@ -2584,11 +2485,14 @@ function CourtBookingWorkspace() {
                         key={p.id}
                         className="px-5 py-3.5 flex items-center justify-between text-[15px] hover:bg-white/60 transition-colors"
                       >
-                        <div>
-                          <div className="font-semibold text-slate-900">{p.name}</div>
-                          <div className="text-[13px] text-slate-500">
-                            {p.membershipType} · {p.membershipCode}
-                          </div>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-semibold text-slate-900 truncate">{p.name}</span>
+                          <span aria-hidden="true" className="text-slate-300 shrink-0">
+                            |
+                          </span>
+                          <span className="text-[13px] font-medium text-slate-500 shrink-0">
+                            {p.membershipType}
+                          </span>
                         </div>
                         <button
                           type="button"
@@ -2807,14 +2711,6 @@ function CourtBookingWorkspace() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handlePrintReceipt}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold text-slate-700 bg-white border border-slate-900/10 hover:bg-slate-100 rounded-full ios-pressable min-h-[38px] cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    Print Receipt
-                  </button>
-                  <button
-                    type="button"
                     disabled={isDownloadingReceipt}
                     onClick={() => handleDownloadReceipt(receiptPlayerSummary)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 rounded-full ios-pressable shadow-[0_3px_10px_-2px_rgba(4,120,87,0.32)] min-h-[38px] cursor-pointer"
@@ -2852,7 +2748,7 @@ function CourtBookingWorkspace() {
                         KELAB TENIS TAIPING
                       </h3>
                       <p className="text-[12px] font-semibold tracking-wider text-slate-500 uppercase mt-0.5">
-                        Official Monthly Court Rental Receipt
+                        OFFICIAL COURT RENTAL RECEIPT
                       </p>
                     </div>
                   </div>
@@ -2879,7 +2775,7 @@ function CourtBookingWorkspace() {
                     <div>
                       <span className="text-slate-500 block text-[12px]">Membership</span>
                       <span className="font-semibold text-slate-800">
-                        {receiptPlayerSummary.membershipType} · {receiptPlayerSummary.membershipCode}
+                        {receiptPlayerSummary.membershipType}
                       </span>
                     </div>
                   </div>
@@ -2913,7 +2809,7 @@ function CourtBookingWorkspace() {
                       <tr>
                         <td className="py-3 px-4 text-slate-700">Billing Month</td>
                         <td className="py-3 px-4 text-right font-semibold text-slate-900">
-                          {formatReadableMonth(selectedMonth)} ({selectedMonth})
+                          {formatReadableMonth(selectedMonth)}
                         </td>
                       </tr>
                       <tr>
