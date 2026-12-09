@@ -2523,10 +2523,9 @@ function CourtBookingWorkspace() {
                       onSubmit={async (e) => {
                         e.preventDefault();
                         try {
-                          const created = await addPlayer(newUserName, newUserType, newUserCode);
+                          const created = await addPlayer(newUserName, newUserType, '');
                           setSelectedPlayerId(created.id);
                           setNewUserName('');
-                          setNewUserCode('');
                           setAdminFeedback(
                             `Registered player "${created.name}" (${created.membershipType} · ${created.membershipCode}).`
                           );
@@ -2556,35 +2555,20 @@ function CourtBookingWorkspace() {
                           className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
                         />
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="block text-[13px] font-semibold text-slate-600">
-                            Category
-                          </label>
-                          <select
-                            value={newUserType}
-                            onChange={(e) => setNewUserType(e.target.value as MembershipType)}
-                            className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
-                          >
-                            <option value="Team">Team</option>
-                            <option value="Coach">Coach</option>
-                            <option value="Member">Member</option>
-                            <option value="Guest">Guest</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[13px] font-semibold text-slate-600">
-                            Ref Code (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            maxLength={24}
-                            value={newUserCode}
-                            onChange={(e) => setNewUserCode(e.target.value)}
-                            placeholder="Auto-generated"
-                            className="w-full px-3.5 py-2.5 text-[15px] font-mono ios-field rounded-[14px] min-h-[46px]"
-                          />
-                        </div>
+                      <div className="space-y-1">
+                        <label className="block text-[13px] font-semibold text-slate-600">
+                          Category
+                        </label>
+                        <select
+                          value={newUserType}
+                          onChange={(e) => setNewUserType(e.target.value as MembershipType)}
+                          className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
+                        >
+                          <option value="Team">Team</option>
+                          <option value="Coach">Coach</option>
+                          <option value="Member">Member</option>
+                          <option value="Guest">Guest</option>
+                        </select>
                       </div>
                       <button
                         type="submit"
