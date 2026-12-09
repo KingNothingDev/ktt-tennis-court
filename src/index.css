@@ -16,12 +16,7 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #F2F4F7;
-    background-image:
-      radial-gradient(960px 520px at 12% -8%, rgba(16, 185, 129, 0.085), transparent 62%),
-      radial-gradient(840px 480px at 90% -6%, rgba(14, 165, 233, 0.07), transparent 60%),
-      linear-gradient(180deg, #F5F7FA 0%, #EFF2F6 100%);
-    background-attachment: fixed;
+    background-color: #020617;
     color: #0F172A;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
@@ -51,34 +46,33 @@
 /* iOS 27 Liquid Glass Utility Surfaces */
 @layer components {
   .ios-glass-panel {
-    background: rgba(255, 255, 255, 0.78);
-    backdrop-filter: blur(28px) saturate(185%);
-    -webkit-backdrop-filter: blur(28px) saturate(185%);
-    border: 1px solid rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(26px) saturate(185%);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.72);
     box-shadow:
-      0 1px 1px rgba(15, 23, 42, 0.03),
-      0 10px 30px -10px rgba(15, 23, 42, 0.07),
-      inset 0 1px 0 rgba(255, 255, 255, 0.92),
-      0 0 0 1px rgba(15, 23, 42, 0.045);
+      0 2px 6px rgba(2, 6, 23, 0.14),
+      0 18px 42px -12px rgba(2, 6, 23, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.92);
   }
 
   .ios-glass-chrome {
-    background: rgba(245, 247, 250, 0.76);
+    background: rgba(255, 255, 255, 0.86);
     backdrop-filter: blur(28px) saturate(190%);
     -webkit-backdrop-filter: blur(28px) saturate(190%);
-    border-bottom: 1px solid rgba(15, 23, 42, 0.065);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 4px 24px -8px rgba(2, 6, 23, 0.24);
   }
 
   .ios-glass-dock {
-    background: rgba(255, 255, 255, 0.82);
+    background: rgba(255, 255, 255, 0.88);
     backdrop-filter: blur(32px) saturate(210%);
     -webkit-backdrop-filter: blur(32px) saturate(210%);
-    border: 1px solid rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.9);
     box-shadow:
-      0 12px 36px -6px rgba(15, 23, 42, 0.16),
-      0 2px 6px rgba(15, 23, 42, 0.06),
-      inset 0 1px 0 rgba(255, 255, 255, 0.96),
-      0 0 0 1px rgba(15, 23, 42, 0.055);
+      0 14px 38px -6px rgba(2, 6, 23, 0.35),
+      0 2px 8px rgba(2, 6, 23, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96);
   }
 
   .ios-field {

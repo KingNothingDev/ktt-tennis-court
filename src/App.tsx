@@ -1122,7 +1122,28 @@ function CourtBookingWorkspace() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col text-slate-900 pb-24 md:pb-0">
+    <div className="relative z-0 min-h-screen flex flex-col text-slate-900 pb-24 md:pb-0">
+      {/* Fullscreen Looping Stadium Background Video */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 -z-10 pointer-events-none overflow-hidden bg-slate-950 no-print"
+      >
+        <video
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="auto"
+          className="w-full h-full object-cover object-center"
+        >
+          <source
+            src={`${import.meta.env.BASE_URL}assets/aistudio/loop_1796766232519_621ecf5c.webm`}
+            type="video/webm"
+          />
+        </video>
+        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/55 via-slate-950/30 to-slate-950/60" />
+      </div>
+
       {/* iOS 27 Liquid Glass Top Bar — Strictly 3 zones separated by gap-4 sm:gap-8 */}
       <header className="md:sticky md:top-0 z-30 ios-glass-chrome">
         <div className="max-w-[1400px] w-full mx-auto flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 h-[64px]">
@@ -1216,21 +1237,21 @@ function CourtBookingWorkspace() {
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8 pb-8 space-y-6 sm:space-y-8">
         {/* iOS Large Title Header */}
         <div className="px-1 sm:px-0 space-y-1.5">
-          <h1 className="text-[26px] sm:text-[34px] font-bold text-slate-900 font-display tracking-[-0.03em] leading-[1.15]">
+          <h1 className="text-[26px] sm:text-[34px] font-bold text-white font-display tracking-[-0.03em] leading-[1.15] drop-shadow-[0_2px_12px_rgba(2,6,23,0.72)]">
             {activeTab === 'booking' && 'Court Schedule & Reservations'}
             {activeTab === 'monthly' && 'Monthly Bookings & Rental Ledger'}
             {activeTab === 'maintenance' && 'Court Surface & Maintenance'}
             {activeTab === 'admin' && 'Admin Rates & Player Directory'}
           </h1>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px] sm:text-[14px] text-slate-500">
-            <span className="font-medium text-slate-700">Court A & Court B</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px] sm:text-[14px] text-slate-200/90 drop-shadow-[0_1px_6px_rgba(2,6,23,0.75)]">
+            <span className="font-semibold text-white">Court A & Court B</span>
             <span aria-hidden="true">·</span>
             <span>7 Daily Slots (0800–2400)</span>
             <span aria-hidden="true">·</span>
             <span>Rain Waiver (MYR 0.00)</span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
-              <Cloud className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span className="inline-flex items-center gap-1.5 text-white font-medium">
+              <Cloud className="w-4 h-4 text-emerald-300 shrink-0" />
               {cloudLoading ? 'Syncing Cloud Ledger...' : 'Real-Time Cloud Sync Active'}
             </span>
             <button
@@ -1249,10 +1270,10 @@ function CourtBookingWorkspace() {
                 setShowClearMonthToggle(false);
                 setIsClearMonthUnlocked(false);
               }}
-              className={`ml-0 sm:ml-2 inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border text-[12px] font-semibold transition-all ios-pressable cursor-pointer min-h-[32px] ${
+              className={`ml-0 sm:ml-2 inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border text-[12px] font-semibold transition-all ios-pressable cursor-pointer min-h-[32px] backdrop-blur-md ${
                 isClearMonthUnlocked && showClearMonthToggle
-                  ? 'bg-rose-500/12 border-rose-500/30 text-rose-800'
-                  : 'bg-slate-900/[0.04] border-slate-900/[0.08] text-slate-400 hover:text-slate-600 hover:border-slate-900/[0.15]'
+                  ? 'bg-rose-600/85 border-rose-300/40 text-white'
+                  : 'bg-white/14 border-white/20 text-slate-200/85 hover:text-white hover:bg-white/22 hover:border-white/35'
               }`}
               title={
                 isClearMonthUnlocked
@@ -1270,8 +1291,8 @@ function CourtBookingWorkspace() {
                 aria-hidden="true"
                 className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
                   isClearMonthUnlocked && showClearMonthToggle
-                    ? 'bg-rose-600 justify-end'
-                    : 'bg-slate-300/75 justify-start'
+                    ? 'bg-rose-950/45 justify-end'
+                    : 'bg-white/25 justify-start'
                 }`}
               >
                 <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
@@ -1342,10 +1363,10 @@ function CourtBookingWorkspace() {
 
           {clearMonthFeedback && (
             <div
-              className={`mt-2.5 px-4 py-2.5 rounded-[16px] text-[13px] font-medium border ${
+              className={`mt-2.5 px-4 py-2.5 rounded-[16px] text-[13px] font-medium border backdrop-blur-xl ${
                 clearMonthFeedback.type === 'success'
-                  ? 'bg-emerald-500/10 border-emerald-600/20 text-emerald-900'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-800'
+                  ? 'bg-emerald-50/92 border-emerald-400/40 text-emerald-950'
+                  : 'bg-rose-50/92 border-rose-400/40 text-rose-900'
               }`}
             >
               {clearMonthFeedback.message}
@@ -3876,8 +3897,8 @@ function CourtBookingWorkspace() {
       </AnimatePresence>
 
       {/* Quiet Glass Footer */}
-      <footer className="mt-auto border-t border-slate-900/[0.06] bg-white/60 backdrop-blur-xl px-6 py-4">
-        <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-4 text-[12px] text-slate-500">
+      <footer className="mt-auto border-t border-white/40 bg-white/84 backdrop-blur-xl px-6 py-4">
+        <div className="max-w-[1360px] mx-auto flex flex-wrap items-center justify-between gap-4 text-[12px] text-slate-700">
           <div className="flex items-center gap-2.5">
             <img
               src={`${import.meta.env.BASE_URL}assets/aistudio/WhatsApp_Image_2026-11-02_at_06.31.58_20dd0823.jpeg`}
