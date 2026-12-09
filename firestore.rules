@@ -181,7 +181,8 @@ service cloud.firestore {
           data.category == 'Floodlight System' ||
           data.category == 'Line Repainting' ||
           data.category == 'Drainage & Rain Clearing' ||
-          data.category == 'General Inspection'
+          data.category == 'General Inspection' ||
+          data.category == 'KTT Event'
         ) &&
         data.technician is string && data.technician.size() <= 80 &&
         data.cost is number && data.cost >= 0 && data.cost <= 100000 &&

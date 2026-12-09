@@ -25,7 +25,8 @@ export type MaintenanceCategory =
   | 'Floodlight System'
   | 'Line Repainting'
   | 'Drainage & Rain Clearing'
-  | 'General Inspection';
+  | 'General Inspection'
+  | 'KTT Event';
 
 export type MaintenanceStatus = 'scheduled' | 'in_progress' | 'completed';
 

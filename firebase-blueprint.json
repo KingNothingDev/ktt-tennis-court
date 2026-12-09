@@ -363,7 +363,8 @@
             "Floodlight System",
             "Line Repainting",
             "Drainage & Rain Clearing",
-            "General Inspection"
+            "General Inspection",
+            "KTT Event"
           ],
           "maxLength": 40
         },

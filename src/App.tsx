@@ -1656,7 +1656,7 @@ function CourtBookingWorkspace() {
                         return (
                           <tr
                             key={row.playerId}
-                            className="hover:bg-white/60 transition-colors"
+                            className="odd:bg-white/45 even:bg-slate-900/[0.04] hover:bg-emerald-500/[0.07] transition-colors"
                           >
                             <td className="py-2 px-4 sm:px-5">
                               <div className="font-semibold text-[15px] text-slate-900">
@@ -1783,7 +1783,7 @@ function CourtBookingWorkspace() {
                                     className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
-                                    Edit Total
+                                    Receive Payment
                                   </button>
                                 </div>
                               )}
@@ -1892,7 +1892,10 @@ function CourtBookingWorkspace() {
                         const isEditingFee = editingBookingId === b.id;
 
                         return (
-                          <tr key={b.id} className="hover:bg-white/60 transition-colors">
+                          <tr
+                            key={b.id}
+                            className="odd:bg-white/45 even:bg-slate-900/[0.04] hover:bg-emerald-500/[0.07] transition-colors"
+                          >
                             <td className="py-2 px-4 sm:px-5 font-mono text-[14px] font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                               {formatDDMMYYYY(b.date)}
                             </td>
@@ -2029,7 +2032,7 @@ function CourtBookingWorkspace() {
               <div className="pb-4 border-b border-slate-900/[0.06]">
                 <h2 className="text-[19px] sm:text-[21px] font-bold tracking-[-0.02em] text-slate-900 flex items-center gap-2">
                   <Wrench className="w-5 h-5 text-emerald-700" />
-                  Schedule Court Maintenance
+                  Schedule Court Maintenance And Event
                 </h2>
                 <p className="text-[13px] sm:text-[14px] text-slate-500 mt-0.5">
                   Scheduled or In-Progress tasks automatically lock the selected court slot.
@@ -2096,6 +2099,7 @@ function CourtBookingWorkspace() {
                       <option value="Line Repainting">Line Repainting</option>
                       <option value="Drainage & Rain Clearing">Drainage & Rain Clearing</option>
                       <option value="General Inspection">General Inspection</option>
+                      <option value="KTT Event">KTT Event</option>
                     </select>
                   </div>
                 </div>
@@ -2442,34 +2446,36 @@ function CourtBookingWorkspace() {
                         <UserPlus className="w-4 h-4 text-emerald-700" />
                         Register New Player
                       </div>
-                      <div className="space-y-1">
-                        <label className="block text-[13px] font-semibold text-slate-600">
-                          Full Name
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={80}
-                          value={newUserName}
-                          onChange={(e) => setNewUserName(e.target.value)}
-                          placeholder="e.g. Dato' Hafiz Ibrahim"
-                          className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="block text-[13px] font-semibold text-slate-600">
-                          Category
-                        </label>
-                        <select
-                          value={newUserType}
-                          onChange={(e) => setNewUserType(e.target.value as MembershipType)}
-                          className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
-                        >
-                          <option value="Team">Team</option>
-                          <option value="Coach">Coach</option>
-                          <option value="Member">Member</option>
-                          <option value="Guest">Guest</option>
-                        </select>
+                      <div className="grid grid-cols-[1fr_132px] sm:grid-cols-[1fr_156px] gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <label className="block text-[13px] font-semibold text-slate-600">
+                            Full Name
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            maxLength={80}
+                            value={newUserName}
+                            onChange={(e) => setNewUserName(e.target.value)}
+                            placeholder="e.g. Dato' Hafiz Ibrahim"
+                            className="w-full px-3.5 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
+                          />
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <label className="block text-[13px] font-semibold text-slate-600">
+                            Category
+                          </label>
+                          <select
+                            value={newUserType}
+                            onChange={(e) => setNewUserType(e.target.value as MembershipType)}
+                            className="w-full px-3 py-2.5 text-[15px] ios-field rounded-[14px] min-h-[46px]"
+                          >
+                            <option value="Team">Team</option>
+                            <option value="Coach">Coach</option>
+                            <option value="Member">Member</option>
+                            <option value="Guest">Guest</option>
+                          </select>
+                        </div>
                       </div>
                       <button
                         type="submit"
@@ -2483,7 +2489,7 @@ function CourtBookingWorkspace() {
                     {players.map((p) => (
                       <div
                         key={p.id}
-                        className="px-5 py-3.5 flex items-center justify-between text-[15px] hover:bg-white/60 transition-colors"
+                        className="px-5 py-1.5 flex items-center justify-between text-[14px] hover:bg-white/60 transition-colors"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-semibold text-slate-900 truncate">{p.name}</span>
@@ -2497,7 +2503,7 @@ function CourtBookingWorkspace() {
                         <button
                           type="button"
                           onClick={() => deletePlayer(p.id)}
-                          className="w-10 h-10 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer"
+                          className="w-8 h-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer shrink-0"
                           title="Delete player"
                         >
                           <Trash2 className="w-4 h-4" />
