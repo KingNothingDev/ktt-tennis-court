@@ -11,6 +11,7 @@ import {
   updateDoc,
   deleteDoc,
   serverTimestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -428,6 +429,128 @@ export function useCourtStore() {
     [bookings, maintenanceTasks, players, slotPricing]
   );
 
+  // 3b. Create Recurring Quick Bookings across multiple dates, courts, and slots
+  const createRecurringBookings = useCallback(
+    async (params: {
+      dates: string[];
+      courts: CourtId[];
+      slots: SlotId[];
+      playerId: string;
+      notes?: string;
+    }): Promise<{ createdCount: number; skippedCount: number; totalFee: number }> => {
+      const { dates, courts, slots, playerId, notes = '' } = params;
+      if (dates.length === 0) {
+        throw new Error('Select at least one repeating day in the month.');
+      }
+      if (courts.length === 0) {
+        throw new Error('Select Court A, Court B, or Both.');
+      }
+      if (slots.length === 0) {
+        throw new Error('Select at least one time slot.');
+      }
+
+      const player = players.find((p) => p.id === playerId);
+      if (!player) {
+        throw new Error('Please select a valid registered player.');
+      }
+
+      const cleanNotes = notes.trim().slice(0, VALIDATION_CONSTRAINTS.BOOKING_NOTES_MAX);
+      const actorId = getActorId();
+
+      const existingBookingKeys = new Set(
+        bookings.map((b) => `${b.date}|${b.courtId}|${b.slotId}`)
+      );
+      const activeMaintList = maintenanceTasks.filter((m) => m.status !== 'completed');
+
+      const toCreate: Array<{
+        bookingId: string;
+        date: string;
+        month: string;
+        courtId: CourtId;
+        slotId: SlotId;
+        standardFee: number;
+      }> = [];
+      let skippedCount = 0;
+
+      for (const date of dates) {
+        if (!VALIDATION_CONSTRAINTS.DATE_REGEX.test(date)) continue;
+        const month = date.slice(0, 7);
+
+        for (const courtId of courts) {
+          for (const slotId of slots) {
+            const key = `${date}|${courtId}|${slotId}`;
+            const hasBookingClash = existingBookingKeys.has(key);
+            const hasMaintClash = activeMaintList.some(
+              (m) =>
+                m.date === date &&
+                m.courtId === courtId &&
+                (m.slotId === 'ALL_DAY' || m.slotId === slotId)
+            );
+
+            if (hasBookingClash || hasMaintClash) {
+              skippedCount += 1;
+              continue;
+            }
+
+            const pricing = slotPricing.find((s) => s.slotId === slotId);
+            const standardFee = pricing ? pricing.fee : 40;
+            toCreate.push({
+              bookingId: makeBookingDocId(date, courtId, slotId),
+              date,
+              month,
+              courtId,
+              slotId,
+              standardFee,
+            });
+          }
+        }
+      }
+
+      if (toCreate.length === 0) {
+        throw new Error(
+          'All matching slots for the selected days, courts, and time slots are already booked or locked for maintenance.'
+        );
+      }
+
+      const BATCH_LIMIT = 400;
+      for (let i = 0; i < toCreate.length; i += BATCH_LIMIT) {
+        const chunk = toCreate.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.set(doc(db, 'bookings', item.bookingId), {
+            clubId: CLUB_ID,
+            date: item.date,
+            month: item.month,
+            courtId: item.courtId,
+            slotId: item.slotId,
+            playerId: player.id,
+            playerName: player.name.slice(0, VALIDATION_CONSTRAINTS.PLAYER_NAME_MAX),
+            status: 'active',
+            fee: item.standardFee,
+            standardFee: item.standardFee,
+            notes: cleanNotes,
+            createdBy: actorId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'bookings');
+        }
+      }
+
+      const totalFee = toCreate.reduce((sum, item) => sum + item.standardFee, 0);
+      return {
+        createdCount: toCreate.length,
+        skippedCount,
+        totalFee,
+      };
+    },
+    [bookings, maintenanceTasks, players, slotPricing]
+  );
+
   // 4. Toggle Rain Cancellation (Fee becomes MYR 0.00 when cancelled due to rain)
   const toggleRainCancellation = useCallback(
     async (bookingId: string, rainNote?: string) => {
@@ -497,6 +620,61 @@ export function useCourtStore() {
       handleFirestoreError(err, OperationType.DELETE, `bookings/${bookingId}`);
     }
   }, []);
+
+  // 6b. Clear All Bookings for a Specific Month (YYYY-MM)
+  const clearBookingsForMonth = useCallback(
+    async (month: string): Promise<number> => {
+      if (!VALIDATION_CONSTRAINTS.MONTH_REGEX.test(month)) {
+        throw new Error('Invalid month format. Expected YYYY-MM.');
+      }
+
+      const targetBookings = bookings.filter((b) => b.month === month);
+      if (targetBookings.length === 0) {
+        return 0;
+      }
+
+      const BATCH_LIMIT = 400;
+      for (let i = 0; i < targetBookings.length; i += BATCH_LIMIT) {
+        const chunk = targetBookings.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.delete(doc(db, 'bookings', item.id));
+        }
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, 'bookings');
+        }
+      }
+
+      const targetAdjustments = monthlyAdjustments.filter((a) => a.month === month);
+      if (targetAdjustments.length > 0) {
+        const actorId = getActorId();
+        for (let i = 0; i < targetAdjustments.length; i += BATCH_LIMIT) {
+          const chunk = targetAdjustments.slice(i, i + BATCH_LIMIT);
+          const batch = writeBatch(db);
+          for (const adj of chunk) {
+            batch.update(doc(db, 'monthlyAdjustments', adj.id), {
+              overrideTotal: -1,
+              paymentStatus: 'unpaid',
+              adminNote: '',
+              playerName: adj.playerName,
+              updatedBy: actorId,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, 'monthlyAdjustments');
+          }
+        }
+      }
+
+      return targetBookings.length;
+    },
+    [bookings, monthlyAdjustments]
+  );
 
   // 7. Admin Update Slot Default Rental Fee
   const updateSlotStandardFee = useCallback(
@@ -721,9 +899,11 @@ export function useCourtStore() {
     addPlayer,
     deletePlayer,
     createMultiSlotBookings,
+    createRecurringBookings,
     toggleRainCancellation,
     updateBookingFee,
     deleteBooking,
+    clearBookingsForMonth,
     updateSlotStandardFee,
     saveMonthlyAdjustment,
     addMaintenanceTask,

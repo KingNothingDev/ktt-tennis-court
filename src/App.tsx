@@ -25,6 +25,7 @@ import {
   FileText,
   Printer,
   Download,
+  Repeat,
 } from 'lucide-react';
 import { useCourtStore } from './useCourtStore';
 import {
@@ -123,6 +124,10 @@ function getTodayStr(): string {
   return `${y}-${m}-${d}`;
 }
 
+function getCurrentMonthStr(): string {
+  return getTodayStr().slice(0, 7);
+}
+
 function getDefaultAdminPasswordDDMMYYYY(): string {
   const now = new Date();
   const dd = String(now.getDate()).padStart(2, '0');
@@ -183,6 +188,32 @@ function getDayOfWeekName(dateStr: string): string {
   return dt.toLocaleDateString('en-US', { weekday: 'long' });
 }
 
+const WEEKDAY_OPTIONS = [
+  { day: 1, short: 'Mon', label: 'Monday' },
+  { day: 2, short: 'Tue', label: 'Tuesday' },
+  { day: 3, short: 'Wed', label: 'Wednesday' },
+  { day: 4, short: 'Thu', label: 'Thursday' },
+  { day: 5, short: 'Fri', label: 'Friday' },
+  { day: 6, short: 'Sat', label: 'Saturday' },
+  { day: 0, short: 'Sun', label: 'Sunday' },
+] as const;
+
+function getMatchingDatesInMonth(monthStr: string, weekdays: number[]): string[] {
+  const [y, m] = monthStr.split('-').map(Number);
+  if (!y || !m || weekdays.length === 0) return [];
+  const daySet = new Set(weekdays);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const matches: string[] = [];
+  const mm = String(m).padStart(2, '0');
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const dt = new Date(y, m - 1, d);
+    if (daySet.has(dt.getDay())) {
+      matches.push(`${y}-${mm}-${String(d).padStart(2, '0')}`);
+    }
+  }
+  return matches;
+}
+
 function CourtBookingWorkspace() {
   const {
     cloudLoading,
@@ -194,9 +225,11 @@ function CourtBookingWorkspace() {
     addPlayer,
     deletePlayer,
     createMultiSlotBookings,
+    createRecurringBookings,
     toggleRainCancellation,
     updateBookingFee,
     deleteBooking,
+    clearBookingsForMonth,
     updateSlotStandardFee,
     saveMonthlyAdjustment,
     addMaintenanceTask,
@@ -205,6 +238,15 @@ function CourtBookingWorkspace() {
   } = useCourtStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('booking');
+
+  // Protected Tabs Lock State (Maintenance & Admin & Rates require password to enable)
+  const [unlockedProtectedTabs, setUnlockedProtectedTabs] = useState<{
+    maintenance: boolean;
+    admin: boolean;
+  }>({ maintenance: false, admin: false });
+  const [pendingUnlockTab, setPendingUnlockTab] = useState<'maintenance' | 'admin' | null>(null);
+  const [tabPasswordInput, setTabPasswordInput] = useState<string>('');
+  const [tabPasswordError, setTabPasswordError] = useState<string | null>(null);
 
   // Booking Tab State
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayStr());
@@ -230,9 +272,20 @@ function CourtBookingWorkspace() {
   const [monthlyStatusFilter, setMonthlyStatusFilter] = useState<'ALL' | 'active' | 'rain_cancelled'>('ALL');
   const [monthlyPlayerFilter, setMonthlyPlayerFilter] = useState<string>('ALL');
   const [editingMonthlyPlayerId, setEditingMonthlyPlayerId] = useState<string | null>(null);
-  const [monthlyOverrideInput, setMonthlyOverrideInput] = useState<string>('');
   const [monthlyNoteInput, setMonthlyNoteInput] = useState<string>('');
   const [monthlyPaymentInput, setMonthlyPaymentInput] = useState<'unpaid' | 'paid'>('unpaid');
+
+  // Clear Current Month Bookings Toggle State
+  const [isClearMonthUnlocked, setIsClearMonthUnlocked] = useState<boolean>(false);
+  const [showClearMonthPasswordModal, setShowClearMonthPasswordModal] = useState<boolean>(false);
+  const [clearMonthPasswordInput, setClearMonthPasswordInput] = useState<string>('');
+  const [clearMonthPasswordError, setClearMonthPasswordError] = useState<string | null>(null);
+  const [showClearMonthToggle, setShowClearMonthToggle] = useState<boolean>(false);
+  const [isClearingMonth, setIsClearingMonth] = useState<boolean>(false);
+  const [clearMonthFeedback, setClearMonthFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Admin Password Prompt State for Edit Monthly Total
   const [pendingPasswordPlayerId, setPendingPasswordPlayerId] = useState<string | null>(null);
@@ -242,6 +295,21 @@ function CourtBookingWorkspace() {
   // Official Receipt Popup Modal State
   const [receiptPlayerId, setReceiptPlayerId] = useState<string | null>(null);
   const [isDownloadingReceipt, setIsDownloadingReceipt] = useState<boolean>(false);
+
+  // Quick Booking (Monthly Repeating) Popup Modal State
+  const [showQuickBookingModal, setShowQuickBookingModal] = useState(false);
+  const [quickBookingMonth, setQuickBookingMonth] = useState<string>(() =>
+    getCurrentMonthStr()
+  );
+  const [quickBookingPlayerId, setQuickBookingPlayerId] = useState<string>('');
+  const [quickBookingDays, setQuickBookingDays] = useState<number[]>([]);
+  const [quickBookingCourtMode, setQuickBookingCourtMode] = useState<
+    'Court A' | 'Court B' | 'BOTH'
+  >('Court A');
+  const [quickBookingSlots, setQuickBookingSlots] = useState<SlotId[]>([]);
+  const [quickBookingNotes, setQuickBookingNotes] = useState<string>('');
+  const [quickBookingError, setQuickBookingError] = useState<string | null>(null);
+  const [isSubmittingQuickBooking, setIsSubmittingQuickBooking] = useState<boolean>(false);
 
   // Individual Booking Fee Edit State
   const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
@@ -391,10 +459,218 @@ function CourtBookingWorkspace() {
     }
   };
 
+  // Quick Booking (Repeating Days of Selected Month) Helpers & Preview
+  const openQuickBookingModal = () => {
+    setQuickBookingMonth(getCurrentMonthStr());
+    setQuickBookingPlayerId(effectivePlayerId);
+    setQuickBookingDays([]);
+    setQuickBookingCourtMode('Court A');
+    setQuickBookingSlots([]);
+    setQuickBookingNotes('');
+    setQuickBookingError(null);
+    setShowQuickBookingModal(true);
+  };
+
+  const toggleQuickBookingDay = (dayNum: number) => {
+    setQuickBookingError(null);
+    setQuickBookingDays((prev) =>
+      prev.includes(dayNum) ? prev.filter((d) => d !== dayNum) : [...prev, dayNum]
+    );
+  };
+
+  const toggleQuickBookingSlot = (slotId: SlotId) => {
+    setQuickBookingError(null);
+    setQuickBookingSlots((prev) =>
+      prev.includes(slotId) ? prev.filter((s) => s !== slotId) : [...prev, slotId]
+    );
+  };
+
+  const quickBookingEffectivePlayerId = useMemo(() => {
+    if (players.some((p) => p.id === quickBookingPlayerId)) return quickBookingPlayerId;
+    return effectivePlayerId;
+  }, [players, quickBookingPlayerId, effectivePlayerId]);
+
+  const quickBookingCourts: CourtId[] = useMemo(() => {
+    if (quickBookingCourtMode === 'BOTH') return ['Court A', 'Court B'];
+    return [quickBookingCourtMode];
+  }, [quickBookingCourtMode]);
+
+  const quickBookingDates = useMemo(
+    () => getMatchingDatesInMonth(quickBookingMonth, quickBookingDays),
+    [quickBookingMonth, quickBookingDays]
+  );
+
+  const quickBookingPreview = useMemo(() => {
+    const existingKeys = new Set(bookings.map((b) => `${b.date}|${b.courtId}|${b.slotId}`));
+    const activeMaint = maintenanceTasks.filter((m) => m.status !== 'completed');
+
+    let availableCount = 0;
+    let skippedCount = 0;
+    let totalFee = 0;
+
+    for (const date of quickBookingDates) {
+      for (const courtId of quickBookingCourts) {
+        for (const slotId of quickBookingSlots) {
+          const isBooked = existingKeys.has(`${date}|${courtId}|${slotId}`);
+          const isLocked = activeMaint.some(
+            (m) =>
+              m.date === date &&
+              m.courtId === courtId &&
+              (m.slotId === 'ALL_DAY' || m.slotId === slotId)
+          );
+          if (isBooked || isLocked) {
+            skippedCount += 1;
+          } else {
+            availableCount += 1;
+            totalFee += slotPriceMap.get(slotId) ?? 40;
+          }
+        }
+      }
+    }
+
+    return { availableCount, skippedCount, totalFee };
+  }, [quickBookingDates, quickBookingCourts, quickBookingSlots, bookings, maintenanceTasks, slotPriceMap]);
+
+  const handleConfirmQuickBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQuickBookingError(null);
+
+    if (!quickBookingEffectivePlayerId) {
+      setQuickBookingError('Please select a registered player.');
+      return;
+    }
+    if (quickBookingDays.length === 0) {
+      setQuickBookingError('Please tick at least one day (Monday to Sunday).');
+      return;
+    }
+    if (quickBookingSlots.length === 0) {
+      setQuickBookingError('Please select at least one time slot.');
+      return;
+    }
+    if (quickBookingPreview.availableCount === 0) {
+      setQuickBookingError(
+        'All matching slots in this month are already booked or locked for maintenance.'
+      );
+      return;
+    }
+
+    setIsSubmittingQuickBooking(true);
+    try {
+      const result = await createRecurringBookings({
+        dates: quickBookingDates,
+        courts: quickBookingCourts,
+        slots: quickBookingSlots,
+        playerId: quickBookingEffectivePlayerId,
+        notes: quickBookingNotes,
+      });
+
+      const playerName =
+        players.find((p) => p.id === quickBookingEffectivePlayerId)?.name || 'Player';
+      const courtsText =
+        quickBookingCourtMode === 'BOTH' ? 'Court A & Court B' : quickBookingCourtMode;
+
+      setShowQuickBookingModal(false);
+      setBookingFeedback({
+        type: 'success',
+        message: `Quick Booking confirmed for ${playerName}: ${result.createdCount} slot${
+          result.createdCount === 1 ? '' : 's'
+        } booked on ${courtsText} in ${formatReadableMonth(quickBookingMonth)} (${formatMYR(
+          result.totalFee
+        )})${
+          result.skippedCount > 0
+            ? ` · ${result.skippedCount} conflicting slot${result.skippedCount === 1 ? '' : 's'} skipped`
+            : ''
+        }.`,
+      });
+    } catch (err) {
+      setQuickBookingError(
+        err instanceof Error ? err.message : 'Failed to complete quick booking.'
+      );
+    } finally {
+      setIsSubmittingQuickBooking(false);
+    }
+  };
+
   // Monthly Bookings & Player Rental Ledger Calculations
   const bookingsInSelectedMonth = useMemo(() => {
     return bookings.filter((b) => b.month === selectedMonth);
   }, [bookings, selectedMonth]);
+
+  // Active month targeted by the "Clear Month Data" toggle button
+  const activeClearTargetMonth =
+    activeTab === 'booking' ? selectedDate.slice(0, 7) : selectedMonth;
+
+  const activeClearTargetCount = useMemo(() => {
+    return bookings.filter((b) => b.month === activeClearTargetMonth).length;
+  }, [bookings, activeClearTargetMonth]);
+
+  const handleRequestProtectedTab = (tab: 'maintenance' | 'admin') => {
+    if (unlockedProtectedTabs[tab]) {
+      setActiveTab(tab);
+      return;
+    }
+    setTabPasswordInput('');
+    setTabPasswordError(null);
+    setPendingUnlockTab(tab);
+  };
+
+  const handleVerifyProtectedTabPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingUnlockTab) return;
+    const expectedPassword = getDefaultAdminPasswordDDMMYYYY();
+    if (tabPasswordInput.trim() !== expectedPassword) {
+      setTabPasswordError('Incorrect password.');
+      return;
+    }
+    const targetTab = pendingUnlockTab;
+    setUnlockedProtectedTabs((prev) => ({ ...prev, [targetTab]: true }));
+    setActiveTab(targetTab);
+    setPendingUnlockTab(null);
+    setTabPasswordInput('');
+    setTabPasswordError(null);
+  };
+
+  const handleVerifyClearMonthPassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    const expectedPassword = getDefaultAdminPasswordDDMMYYYY();
+    if (clearMonthPasswordInput.trim() !== expectedPassword) {
+      setClearMonthPasswordError('Incorrect password.');
+      return;
+    }
+    setShowClearMonthPasswordModal(false);
+    setClearMonthPasswordInput('');
+    setClearMonthPasswordError(null);
+    setIsClearMonthUnlocked(true);
+    setShowClearMonthToggle(true);
+  };
+
+  const handleClearCurrentMonthBookings = async () => {
+    setClearMonthFeedback(null);
+    if (activeClearTargetCount === 0) {
+      setShowClearMonthToggle(false);
+      setIsClearMonthUnlocked(false);
+      return;
+    }
+    setIsClearingMonth(true);
+    try {
+      const deletedCount = await clearBookingsForMonth(activeClearTargetMonth);
+      setSelectedSlots([]);
+      setShowClearMonthToggle(false);
+      setIsClearMonthUnlocked(false);
+      setClearMonthFeedback({
+        type: 'success',
+        message: `Cleared ${deletedCount} booking${deletedCount === 1 ? '' : 's'} for ${formatReadableMonth(activeClearTargetMonth)}.`,
+      });
+      setTimeout(() => setClearMonthFeedback(null), 4500);
+    } catch (err) {
+      setClearMonthFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to clear monthly bookings.',
+      });
+    } finally {
+      setIsClearingMonth(false);
+    }
+  };
 
   const monthlyBookingPlayers = useMemo(() => {
     const map = new Map<string, string>();
@@ -495,25 +771,11 @@ function CourtBookingWorkspace() {
       map.set(b.playerId, existing);
     }
 
-    // Also include any players who have an explicit monthly adjustment in this month
+    // Apply payment status and notes from monthly adjustments for players with bookings this month
     for (const adj of monthlyAdjustments) {
       if (adj.month !== selectedMonth) continue;
-      const playerObj = players.find((p) => p.id === adj.playerId);
-      const existing = map.get(adj.playerId) || {
-        playerId: adj.playerId,
-        playerName: adj.playerName,
-        membershipCode: playerObj?.membershipCode || 'MBR',
-        membershipType: playerObj?.membershipType || 'Member',
-        totalSlots: 0,
-        activeSlots: 0,
-        rainCancelledSlots: 0,
-        calculatedTotal: 0,
-        overrideTotal: -1,
-        finalPayableTotal: 0,
-        paymentStatus: 'unpaid' as const,
-        adminNote: '',
-      };
-      existing.overrideTotal = adj.overrideTotal;
+      const existing = map.get(adj.playerId);
+      if (!existing) continue;
       existing.paymentStatus = adj.paymentStatus;
       existing.adminNote = adj.adminNote;
       map.set(adj.playerId, existing);
@@ -521,7 +783,8 @@ function CourtBookingWorkspace() {
 
     const result = Array.from(map.values()).map((row) => ({
       ...row,
-      finalPayableTotal: row.overrideTotal >= 0 ? row.overrideTotal : row.calculatedTotal,
+      overrideTotal: -1,
+      finalPayableTotal: row.calculatedTotal,
     }));
 
     result.sort((a, b) => b.finalPayableTotal - a.finalPayableTotal);
@@ -540,9 +803,6 @@ function CourtBookingWorkspace() {
 
   const openMonthlyRowEditor = (row: PlayerMonthlySummary) => {
     setEditingMonthlyPlayerId(row.playerId);
-    setMonthlyOverrideInput(
-      row.overrideTotal >= 0 ? String(row.overrideTotal) : String(row.calculatedTotal)
-    );
     setMonthlyNoteInput(row.adminNote);
     setMonthlyPaymentInput(row.paymentStatus);
   };
@@ -571,13 +831,12 @@ function CourtBookingWorkspace() {
     }
   };
 
-  const handleSaveMonthlyOverride = async (row: PlayerMonthlySummary, resetToAuto = false) => {
-    const numericVal = resetToAuto ? -1 : Math.max(0, Number(monthlyOverrideInput) || 0);
+  const handleSaveMonthlyOverride = async (row: PlayerMonthlySummary) => {
     await saveMonthlyAdjustment({
       month: selectedMonth,
       playerId: row.playerId,
       playerName: row.playerName,
-      overrideTotal: numericVal,
+      overrideTotal: -1,
       paymentStatus: monthlyPaymentInput,
       adminNote: monthlyNoteInput,
     });
@@ -911,25 +1170,43 @@ function CourtBookingWorkspace() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('maintenance')}
-              className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'maintenance'
+              aria-disabled={!unlockedProtectedTabs.maintenance}
+              onClick={() => handleRequestProtectedTab('maintenance')}
+              title={
+                unlockedProtectedTabs.maintenance
+                  ? 'Maintenance'
+                  : 'Disabled — click to enter password and enable'
+              }
+              className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                !unlockedProtectedTabs.maintenance
+                  ? 'border-transparent text-slate-400 opacity-70 hover:opacity-100 hover:text-slate-600'
+                  : activeTab === 'maintenance'
                   ? 'border-emerald-700 text-slate-900 font-semibold'
                   : 'border-transparent hover:text-slate-900 hover:border-slate-300'
               }`}
             >
-              Maintenance
+              {!unlockedProtectedTabs.maintenance && <Lock className="w-3.5 h-3.5 shrink-0" />}
+              <span>Maintenance</span>
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('admin')}
-              className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'admin'
+              aria-disabled={!unlockedProtectedTabs.admin}
+              onClick={() => handleRequestProtectedTab('admin')}
+              title={
+                unlockedProtectedTabs.admin
+                  ? 'Admin & Rates'
+                  : 'Disabled — click to enter password and enable'
+              }
+              className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                !unlockedProtectedTabs.admin
+                  ? 'border-transparent text-slate-400 opacity-70 hover:opacity-100 hover:text-slate-600'
+                  : activeTab === 'admin'
                   ? 'border-emerald-700 text-slate-900 font-semibold'
                   : 'border-transparent hover:text-slate-900 hover:border-slate-300'
               }`}
             >
-              Admin & Rates
+              {!unlockedProtectedTabs.admin && <Lock className="w-3.5 h-3.5 shrink-0" />}
+              <span>Admin & Rates</span>
             </button>
           </nav>
         </div>
@@ -945,7 +1222,7 @@ function CourtBookingWorkspace() {
             {activeTab === 'maintenance' && 'Court Surface & Maintenance'}
             {activeTab === 'admin' && 'Admin Rates & Player Directory'}
           </h1>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] sm:text-[14px] text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px] sm:text-[14px] text-slate-500">
             <span className="font-medium text-slate-700">Court A & Court B</span>
             <span aria-hidden="true">·</span>
             <span>7 Daily Slots (0800–2400)</span>
@@ -956,7 +1233,124 @@ function CourtBookingWorkspace() {
               <Cloud className="w-4 h-4 text-emerald-700 shrink-0" />
               {cloudLoading ? 'Syncing Cloud Ledger...' : 'Real-Time Cloud Sync Active'}
             </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isClearMonthUnlocked && showClearMonthToggle}
+              aria-disabled={!isClearMonthUnlocked}
+              onClick={() => {
+                setClearMonthFeedback(null);
+                if (!isClearMonthUnlocked) {
+                  setClearMonthPasswordInput('');
+                  setClearMonthPasswordError(null);
+                  setShowClearMonthPasswordModal(true);
+                  return;
+                }
+                setShowClearMonthToggle(false);
+                setIsClearMonthUnlocked(false);
+              }}
+              className={`ml-0 sm:ml-2 inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full border text-[12px] font-semibold transition-all ios-pressable cursor-pointer min-h-[32px] ${
+                isClearMonthUnlocked && showClearMonthToggle
+                  ? 'bg-rose-500/12 border-rose-500/30 text-rose-800'
+                  : 'bg-slate-900/[0.04] border-slate-900/[0.08] text-slate-400 hover:text-slate-600 hover:border-slate-900/[0.15]'
+              }`}
+              title={
+                isClearMonthUnlocked
+                  ? 'Click to lock'
+                  : 'Disabled — click to enter password and enable'
+              }
+            >
+              {isClearMonthUnlocked ? (
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>Clear {formatReadableMonth(activeClearTargetMonth)}</span>
+              <span
+                aria-hidden="true"
+                className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
+                  isClearMonthUnlocked && showClearMonthToggle
+                    ? 'bg-rose-600 justify-end'
+                    : 'bg-slate-300/75 justify-start'
+                }`}
+              >
+                <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+              </span>
+            </button>
           </div>
+
+          <AnimatePresence>
+            {isClearMonthUnlocked && showClearMonthToggle && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="mt-3 p-4 rounded-[22px] bg-rose-50/90 backdrop-blur-xl border border-rose-500/25 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="text-[13px] text-rose-950">
+                    {activeClearTargetCount > 0 ? (
+                      <>
+                        <span className="font-bold">
+                          Clear all {activeClearTargetCount} booking
+                          {activeClearTargetCount === 1 ? '' : 's'} for{' '}
+                          {formatReadableMonth(activeClearTargetMonth)}?
+                        </span>{' '}
+                        <span className="text-rose-800">
+                          This removes every slot booked in this month and cannot be undone.
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-semibold">
+                        No bookings recorded for {formatReadableMonth(activeClearTargetMonth)}.
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowClearMonthToggle(false);
+                      setIsClearMonthUnlocked(false);
+                    }}
+                    className="px-3.5 py-1.5 text-[13px] font-semibold text-slate-700 bg-white/90 hover:bg-white border border-slate-900/10 rounded-full ios-pressable min-h-[36px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isClearingMonth || activeClearTargetCount === 0}
+                    onClick={handleClearCurrentMonthBookings}
+                    className={`px-4 py-1.5 text-[13px] font-semibold rounded-full ios-pressable min-h-[36px] inline-flex items-center gap-1.5 ${
+                      activeClearTargetCount > 0 && !isClearingMonth
+                        ? 'text-white bg-rose-600 hover:bg-rose-700 shadow-[0_4px_12px_-2px_rgba(225,29,72,0.38)] cursor-pointer'
+                        : 'text-slate-400 bg-slate-900/[0.07] cursor-not-allowed'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {isClearingMonth
+                      ? 'Clearing...'
+                      : `Confirm Clear (${activeClearTargetCount})`}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {clearMonthFeedback && (
+            <div
+              className={`mt-2.5 px-4 py-2.5 rounded-[16px] text-[13px] font-medium border ${
+                clearMonthFeedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-600/20 text-emerald-900'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-800'
+              }`}
+            >
+              {clearMonthFeedback.message}
+            </div>
+          )}
         </div>
 
         {/* =====================================================================
@@ -1281,6 +1675,16 @@ function CourtBookingWorkspace() {
                       ? `Confirm ${selectedSlots.length} Slot${selectedSlots.length > 1 ? 's' : ''} · ${formatMYR(selectedSlotsTotalFee)}`
                       : 'Tap Slots on Court A / B to Book'}
                   </span>
+                </button>
+
+                {/* Quick Booking (Monthly Repeating) Trigger */}
+                <button
+                  type="button"
+                  onClick={openQuickBookingModal}
+                  className="w-full py-3 px-5 text-[15px] font-semibold text-emerald-900 bg-emerald-600/12 hover:bg-emerald-600/18 border border-emerald-600/20 rounded-full ios-pressable flex items-center justify-center gap-2 min-h-[48px] cursor-pointer"
+                >
+                  <Repeat className="w-4 h-4 shrink-0" />
+                  <span>Quick Booking ( same slot every week )</span>
                 </button>
               </div>
 
@@ -1616,7 +2020,7 @@ function CourtBookingWorkspace() {
                     Monthly Rental Summary per Player — {formatReadableMonth(selectedMonth)}
                   </h2>
                   <p className="text-[13px] sm:text-[14px] text-slate-500 mt-0.5">
-                    Rain-cancelled bookings automatically compute at MYR 0.00. Admins can adjust monthly totals.
+                    Rain-cancelled bookings automatically compute at MYR 0.00. Monthly total always matches the calculated total.
                   </p>
                 </div>
               </div>
@@ -1651,7 +2055,6 @@ function CourtBookingWorkspace() {
                     <tbody className="divide-y divide-slate-900/[0.06] text-[15px]">
                       {monthlyPlayerSummaries.map((row) => {
                         const isEditing = editingMonthlyPlayerId === row.playerId;
-                        const hasCustomOverride = row.overrideTotal >= 0;
 
                         return (
                           <tr
@@ -1673,25 +2076,11 @@ function CourtBookingWorkspace() {
                               {formatMYR(row.calculatedTotal)}
                             </td>
                             <td className="py-2 px-4 text-right font-mono tabular-nums">
-                              {isEditing ? (
-                                <div className="inline-flex items-center gap-1.5 justify-end">
-                                  <span className="text-[12px] text-slate-500">MYR</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.50"
-                                    value={monthlyOverrideInput}
-                                    onChange={(e) => setMonthlyOverrideInput(e.target.value)}
-                                    className="w-28 px-2.5 py-1 text-right text-[14px] font-mono ios-field rounded-[10px] min-h-[30px]"
-                                  />
-                                </div>
-                              ) : (
-                                <div>
-                                  <span className="text-[16px] font-bold text-emerald-900">
-                                    {formatMYR(row.finalPayableTotal)}
-                                  </span>
-                                </div>
-                              )}
+                              <div>
+                                <span className="text-[16px] font-bold text-emerald-900">
+                                  {formatMYR(row.finalPayableTotal)}
+                                </span>
+                              </div>
                             </td>
                             <td className="py-2 px-4">
                               {isEditing ? (
@@ -1713,7 +2102,7 @@ function CourtBookingWorkspace() {
                                     maxLength={200}
                                     value={monthlyNoteInput}
                                     onChange={(e) => setMonthlyNoteInput(e.target.value)}
-                                    placeholder="Adjustment note..."
+                                    placeholder="Payment note..."
                                     className="px-2.5 py-1 text-[13px] ios-field rounded-[10px] flex-1 min-h-[30px]"
                                   />
                                 </div>
@@ -1742,21 +2131,11 @@ function CourtBookingWorkspace() {
                                 <div className="inline-flex items-center gap-2">
                                   <button
                                     type="button"
-                                    onClick={() => handleSaveMonthlyOverride(row, false)}
+                                    onClick={() => handleSaveMonthlyOverride(row)}
                                     className="px-3.5 py-1 text-[13px] font-semibold text-white bg-emerald-700 rounded-full hover:bg-emerald-600 ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     Save
                                   </button>
-                                  {hasCustomOverride && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveMonthlyOverride(row, true)}
-                                      className="px-3 py-1 text-[13px] font-medium text-slate-700 bg-slate-900/[0.06] rounded-full hover:bg-slate-900/[0.1] ios-pressable min-h-[30px] cursor-pointer"
-                                      title="Reset to automatic sum"
-                                    >
-                                      Auto Sum
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setEditingMonthlyPlayerId(null)}
@@ -2549,29 +2928,156 @@ function CourtBookingWorkspace() {
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('maintenance')}
+          aria-disabled={!unlockedProtectedTabs.maintenance}
+          onClick={() => handleRequestProtectedTab('maintenance')}
           className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
-            activeTab === 'maintenance'
+            !unlockedProtectedTabs.maintenance
+              ? 'text-slate-400 opacity-75 hover:opacity-100'
+              : activeTab === 'maintenance'
               ? 'text-emerald-800 bg-emerald-600/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Wrench className="w-[19px] h-[19px]" />
+          {unlockedProtectedTabs.maintenance ? (
+            <Wrench className="w-[19px] h-[19px]" />
+          ) : (
+            <Lock className="w-[17px] h-[17px]" />
+          )}
           <span>Maint.</span>
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab('admin')}
+          aria-disabled={!unlockedProtectedTabs.admin}
+          onClick={() => handleRequestProtectedTab('admin')}
           className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
-            activeTab === 'admin'
+            !unlockedProtectedTabs.admin
+              ? 'text-slate-400 opacity-75 hover:opacity-100'
+              : activeTab === 'admin'
               ? 'text-emerald-800 bg-emerald-600/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Sliders className="w-[19px] h-[19px]" />
+          {unlockedProtectedTabs.admin ? (
+            <Sliders className="w-[19px] h-[19px]" />
+          ) : (
+            <Lock className="w-[17px] h-[17px]" />
+          )}
           <span>Admin</span>
         </button>
       </nav>
+
+      {/* Protected Tab Password Unlock Popup Sheet (Maintenance & Admin & Rates — No Clue) */}
+      <AnimatePresence>
+        {pendingUnlockTab && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-slate-950/38 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="protected-tab-password-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="bg-white/92 backdrop-blur-2xl border border-white/80 rounded-t-[32px] sm:rounded-[28px] max-w-md w-full p-6 space-y-5 shadow-[0_24px_64px_-12px_rgba(15,23,42,0.28)]"
+            >
+              <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                <div className="w-10 h-1 rounded-full bg-slate-900/15" />
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-[14px] bg-emerald-500/10 border border-emerald-600/20 flex items-center justify-center text-emerald-800 shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="protected-tab-password-modal-title"
+                      className="text-[17px] font-bold tracking-[-0.02em] text-slate-900 font-display"
+                    >
+                      Password Required
+                    </h3>
+                    <p className="text-[13px] text-slate-500 mt-0.5 leading-snug">
+                      Enter password to enable{' '}
+                      <span className="font-semibold text-slate-700">
+                        {pendingUnlockTab === 'maintenance' ? 'Maintenance' : 'Admin & Rates'}
+                      </span>
+                      .
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingUnlockTab(null);
+                    setTabPasswordInput('');
+                    setTabPasswordError(null);
+                  }}
+                  className="w-9 h-9 rounded-full bg-slate-900/[0.06] hover:bg-slate-900/[0.11] text-slate-500 hover:text-slate-800 flex items-center justify-center ios-pressable shrink-0 cursor-pointer"
+                  aria-label="Close password dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleVerifyProtectedTabPassword} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="protected-tab-password-input"
+                    className="block text-[13px] font-semibold text-slate-600"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="protected-tab-password-input"
+                    type="password"
+                    autoFocus
+                    required
+                    value={tabPasswordInput}
+                    onChange={(e) => {
+                      setTabPasswordInput(e.target.value);
+                      if (tabPasswordError) setTabPasswordError(null);
+                    }}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-[15px] font-mono ios-field rounded-[14px] min-h-[46px]"
+                  />
+                </div>
+
+                {tabPasswordError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-[14px] text-[13px] font-medium text-rose-800">
+                    {tabPasswordError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingUnlockTab(null);
+                      setTabPasswordInput('');
+                      setTabPasswordError(null);
+                    }}
+                    className="px-4 py-2.5 text-[14px] font-semibold text-slate-600 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[44px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 text-[14px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] min-h-[44px] cursor-pointer"
+                  >
+                    Unlock
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Admin Password Verification Sheet (iOS 27 Liquid Glass) */}
       <AnimatePresence>
@@ -2679,6 +3185,119 @@ function CourtBookingWorkspace() {
                     className="px-5 py-2.5 text-[14px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] min-h-[44px] cursor-pointer"
                   >
                     Unlock & Edit Total
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Clear Month Password Unlock Popup Sheet (iOS 27 Liquid Glass — No Clue) */}
+      <AnimatePresence>
+        {showClearMonthPasswordModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-slate-950/38 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="clear-month-password-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="bg-white/92 backdrop-blur-2xl border border-white/80 rounded-t-[32px] sm:rounded-[28px] max-w-md w-full p-6 space-y-5 shadow-[0_24px_64px_-12px_rgba(15,23,42,0.28)]"
+            >
+              <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                <div className="w-10 h-1 rounded-full bg-slate-900/15" />
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-[14px] bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-700 shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="clear-month-password-modal-title"
+                      className="text-[17px] font-bold tracking-[-0.02em] text-slate-900 font-display"
+                    >
+                      Password Required
+                    </h3>
+                    <p className="text-[13px] text-slate-500 mt-0.5 leading-snug">
+                      Enter password to enable clearing bookings for{' '}
+                      <span className="font-semibold text-slate-700">
+                        {formatReadableMonth(activeClearTargetMonth)}
+                      </span>
+                      .
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowClearMonthPasswordModal(false);
+                    setClearMonthPasswordInput('');
+                    setClearMonthPasswordError(null);
+                  }}
+                  className="w-9 h-9 rounded-full bg-slate-900/[0.06] hover:bg-slate-900/[0.11] text-slate-500 hover:text-slate-800 flex items-center justify-center ios-pressable shrink-0 cursor-pointer"
+                  aria-label="Close password dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleVerifyClearMonthPassword} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="clear-month-password-input"
+                    className="block text-[13px] font-semibold text-slate-600"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="clear-month-password-input"
+                    type="password"
+                    autoFocus
+                    required
+                    value={clearMonthPasswordInput}
+                    onChange={(e) => {
+                      setClearMonthPasswordInput(e.target.value);
+                      if (clearMonthPasswordError) setClearMonthPasswordError(null);
+                    }}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-[15px] font-mono ios-field rounded-[14px] min-h-[46px]"
+                  />
+                </div>
+
+                {clearMonthPasswordError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-[14px] text-[13px] font-medium text-rose-800">
+                    {clearMonthPasswordError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowClearMonthPasswordModal(false);
+                      setClearMonthPasswordInput('');
+                      setClearMonthPasswordError(null);
+                    }}
+                    className="px-4 py-2.5 text-[14px] font-semibold text-slate-600 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[44px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 text-[14px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(225,29,72,0.35)] min-h-[44px] cursor-pointer"
+                  >
+                    Unlock
                   </button>
                 </div>
               </form>
@@ -2886,6 +3505,371 @@ function CourtBookingWorkspace() {
                   <span>Computer-generated official receipt</span>
                 </div>
               </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Booking (Monthly Repeating) Popup Sheet (iOS 27 Liquid Glass) */}
+      <AnimatePresence>
+        {showQuickBookingModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 bg-slate-950/38 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-booking-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="bg-white/94 backdrop-blur-2xl border border-white/80 rounded-t-[32px] sm:rounded-[28px] max-w-xl w-full overflow-hidden shadow-[0_28px_72px_-12px_rgba(15,23,42,0.3)] max-h-[92vh] flex flex-col"
+            >
+              {/* Mobile Sheet Grabber */}
+              <div className="sm:hidden pt-2.5 flex justify-center shrink-0">
+                <div className="w-10 h-1 rounded-full bg-slate-900/15" />
+              </div>
+
+              {/* Modal Header */}
+              <div className="px-6 py-4 border-b border-slate-900/[0.06] flex items-start justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-[14px] bg-emerald-500/12 border border-emerald-600/20 flex items-center justify-center text-emerald-800 shrink-0">
+                    <Repeat className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="quick-booking-modal-title"
+                      className="text-[18px] font-bold tracking-[-0.02em] text-slate-900 font-display"
+                    >
+                      Quick Booking
+                    </h3>
+                    <p className="text-[13px] text-slate-500">
+                      Book repeating days across a full month in one step.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickBookingModal(false)}
+                  className="w-9 h-9 rounded-full bg-slate-900/[0.06] hover:bg-slate-900/[0.11] text-slate-500 hover:text-slate-800 flex items-center justify-center ios-pressable shrink-0 cursor-pointer"
+                  aria-label="Close quick booking modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <form
+                onSubmit={handleConfirmQuickBooking}
+                className="p-6 space-y-5 overflow-y-auto"
+              >
+                {/* 1. Player & Month */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-1.5">
+                    <label className="block text-[13px] font-semibold text-slate-600">
+                      Player
+                    </label>
+                    <select
+                      value={quickBookingEffectivePlayerId}
+                      onChange={(e) => setQuickBookingPlayerId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-[15px] font-medium ios-field rounded-[14px] min-h-[46px]"
+                    >
+                      {players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.membershipType})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[13px] font-semibold text-slate-600">
+                        Month ({formatReadableMonth(quickBookingMonth || getCurrentMonthStr())})
+                      </label>
+                      {quickBookingMonth !== getCurrentMonthStr() && (
+                        <button
+                          type="button"
+                          onClick={() => setQuickBookingMonth(getCurrentMonthStr())}
+                          className="text-[12px] font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                        >
+                          Current Month
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="month"
+                      required
+                      value={quickBookingMonth || getCurrentMonthStr()}
+                      onChange={(e) => {
+                        setQuickBookingMonth(e.target.value || getCurrentMonthStr());
+                      }}
+                      className="w-full px-3.5 py-2.5 text-[15px] font-mono font-semibold ios-field rounded-[14px] min-h-[46px]"
+                    />
+                  </div>
+                </div>
+
+                {/* 2. Select Days (Monday to Sunday) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[13px] font-semibold text-slate-600">
+                      Select Repeating Days (Mon – Sun)
+                    </label>
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickBookingError(null);
+                          setQuickBookingDays([1, 2, 3, 4, 5]);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-slate-900/[0.055] hover:bg-emerald-600/15 hover:text-emerald-900 text-slate-700 ios-pressable cursor-pointer"
+                      >
+                        Mon–Fri
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickBookingError(null);
+                          setQuickBookingDays([6, 0]);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-slate-900/[0.055] hover:bg-emerald-600/15 hover:text-emerald-900 text-slate-700 ios-pressable cursor-pointer"
+                      >
+                        Sat & Sun
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickBookingError(null);
+                          setQuickBookingDays([1, 2, 3, 4, 5, 6, 0]);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-slate-900/[0.055] hover:bg-emerald-600/15 hover:text-emerald-900 text-slate-700 ios-pressable cursor-pointer"
+                      >
+                        All
+                      </button>
+                      {quickBookingDays.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setQuickBookingDays([])}
+                          className="px-2 py-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {WEEKDAY_OPTIONS.map((wd) => {
+                      const checked = quickBookingDays.includes(wd.day);
+                      return (
+                        <button
+                          key={wd.day}
+                          type="button"
+                          onClick={() => toggleQuickBookingDay(wd.day)}
+                          aria-pressed={checked}
+                          className={`py-2.5 px-1 rounded-[16px] border flex flex-col items-center justify-center gap-1 transition-all ios-pressable cursor-pointer min-h-[60px] ${
+                            checked
+                              ? 'bg-emerald-700 border-emerald-700 text-white shadow-[0_6px_14px_-4px_rgba(4,120,87,0.45)]'
+                              : 'bg-white/85 border-slate-900/[0.08] text-slate-700 hover:bg-white hover:border-slate-900/[0.16]'
+                          }`}
+                        >
+                          <span className="text-[12px] font-bold">{wd.short}</span>
+                          <span
+                            className={`w-4 h-4 rounded-full flex items-center justify-center border ${
+                              checked
+                                ? 'bg-white/20 border-white/60 text-white'
+                                : 'border-slate-300 bg-slate-50'
+                            }`}
+                          >
+                            {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="text-[12px] text-slate-500">
+                    {quickBookingDates.length > 0
+                      ? `${quickBookingDates.length} matching day${quickBookingDates.length === 1 ? '' : 's'} in ${formatReadableMonth(quickBookingMonth)}`
+                      : 'Tick one or more days above to select all matching dates in the month.'}
+                  </div>
+                </div>
+
+                {/* 3. Select Court (A, B, or Both) */}
+                <div className="space-y-2">
+                  <label className="block text-[13px] font-semibold text-slate-600">
+                    Select Court
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 p-1 ios-segmented rounded-full">
+                    {(
+                      [
+                        { id: 'Court A', label: 'Court A' },
+                        { id: 'Court B', label: 'Court B' },
+                        { id: 'BOTH', label: 'Court A & B' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setQuickBookingError(null);
+                          setQuickBookingCourtMode(opt.id);
+                        }}
+                        className={`py-2 px-3 text-[13px] font-semibold rounded-full transition-all min-h-[40px] cursor-pointer ${
+                          quickBookingCourtMode === opt.id
+                            ? 'ios-segmented-active text-slate-900'
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 4. Select Time Slot(s) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[13px] font-semibold text-slate-600">
+                      Select Time Slot(s)
+                    </label>
+                    {quickBookingSlots.length > 0 && (
+                      <span className="text-[12px] font-mono font-semibold text-emerald-700">
+                        {quickBookingSlots.length} selected
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {DEFAULT_SLOTS.map((slot) => {
+                      const isPicked = quickBookingSlots.includes(slot.slotId);
+                      const fee = slotPriceMap.get(slot.slotId) ?? slot.fee;
+                      return (
+                        <button
+                          key={slot.slotId}
+                          type="button"
+                          onClick={() => toggleQuickBookingSlot(slot.slotId)}
+                          aria-pressed={isPicked}
+                          className={`px-3.5 py-2.5 rounded-[16px] border flex items-center justify-between gap-2 transition-all ios-pressable cursor-pointer min-h-[48px] ${
+                            isPicked
+                              ? 'border-emerald-600/75 bg-emerald-500/[0.1] ring-2 ring-emerald-600/15'
+                              : 'border-slate-900/[0.08] bg-white/85 hover:bg-white hover:border-slate-900/[0.16]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center border-2 shrink-0 ${
+                                isPicked
+                                  ? 'bg-emerald-700 border-emerald-700 text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {isPicked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+                            <span className="font-mono text-[14px] font-bold text-slate-900 tabular-nums">
+                              {slot.slotId}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[13px] font-semibold text-slate-600 tabular-nums">
+                            {formatMYR(fee)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 5. Optional Booking Notes */}
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-semibold text-slate-600">
+                    Booking Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={quickBookingNotes}
+                    onChange={(e) => setQuickBookingNotes(e.target.value)}
+                    placeholder="e.g. Monthly coaching schedule, club team training"
+                    className="w-full px-3.5 py-2.5 text-[14px] ios-field rounded-[14px] min-h-[44px]"
+                  />
+                </div>
+
+                {/* Live Summary Preview */}
+                <div className="p-4 rounded-[20px] bg-slate-900/[0.032] border border-slate-900/[0.06] space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[13px] font-semibold text-slate-700">
+                        Summary Preview
+                      </div>
+                      <div className="text-[12px] text-slate-500">
+                        {quickBookingDates.length} day{quickBookingDates.length === 1 ? '' : 's'} ·{' '}
+                        {quickBookingCourtMode === 'BOTH'
+                          ? 'Court A & Court B'
+                          : quickBookingCourtMode}{' '}
+                        · {quickBookingSlots.length} slot
+                        {quickBookingSlots.length === 1 ? '' : 's'}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-[18px] font-bold text-emerald-900">
+                        {formatMYR(quickBookingPreview.totalFee)}
+                      </div>
+                      <div className="text-[12px] font-semibold text-slate-600">
+                        {quickBookingPreview.availableCount} slot
+                        {quickBookingPreview.availableCount === 1 ? '' : 's'} to book
+                      </div>
+                    </div>
+                  </div>
+
+                  {quickBookingPreview.skippedCount > 0 && (
+                    <div className="pt-2 border-t border-slate-900/[0.06] text-[12px] font-medium text-amber-800">
+                      {quickBookingPreview.skippedCount} matching slot
+                      {quickBookingPreview.skippedCount === 1 ? ' is' : 's are'} already booked or
+                      locked for maintenance and will be skipped automatically.
+                    </div>
+                  )}
+                </div>
+
+                {quickBookingError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-[14px] text-[13px] font-medium text-rose-800">
+                    {quickBookingError}
+                  </div>
+                )}
+
+                {/* Modal Actions */}
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickBookingModal(false)}
+                    className="px-4 py-2.5 text-[14px] font-semibold text-slate-600 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[44px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      isSubmittingQuickBooking || quickBookingPreview.availableCount === 0
+                    }
+                    className={`px-5 py-2.5 text-[14px] font-semibold rounded-full ios-pressable min-h-[44px] flex items-center gap-2 ${
+                      quickBookingPreview.availableCount > 0 && !isSubmittingQuickBooking
+                        ? 'text-white bg-emerald-700 hover:bg-emerald-600 shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] cursor-pointer'
+                        : 'text-slate-400 bg-slate-900/[0.07] cursor-not-allowed'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {isSubmittingQuickBooking
+                        ? 'Booking...'
+                        : `Confirm ${quickBookingPreview.availableCount} Slot${
+                            quickBookingPreview.availableCount === 1 ? '' : 's'
+                          }`}
+                    </span>
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}
