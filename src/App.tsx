@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, Component, ErrorInfo, ReactNode } from 'react';
+import React, { useState, useMemo, useEffect, Component, ErrorInfo, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Calendar,
@@ -26,6 +26,8 @@ import {
   Printer,
   Download,
   Repeat,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useCourtStore } from './useCourtStore';
 import {
@@ -238,6 +240,24 @@ function CourtBookingWorkspace() {
   } = useCourtStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('booking');
+
+  // Dark Mode Toggle State (persisted in localStorage)
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('ktt_dark_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem('ktt_dark_mode', String(darkMode));
+    } catch {
+      // Ignore storage quota / privacy mode restrictions
+    }
+  }, [darkMode]);
 
   // Protected Tabs Lock State (Maintenance & Admin & Rates require password to enable)
   const [unlockedProtectedTabs, setUnlockedProtectedTabs] = useState<{
@@ -1230,6 +1250,38 @@ function CourtBookingWorkspace() {
               <span>Admin & Rates</span>
             </button>
           </nav>
+
+          {/* Zone 3: iOS Dark Mode Toggle Switch */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={darkMode}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={darkMode ? 'Dark Mode On — Click for Light Mode' : 'Light Mode — Click for Dark Mode'}
+            onClick={() => setDarkMode((prev) => !prev)}
+            className={`inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 rounded-full border text-[12px] font-semibold transition-all ios-pressable cursor-pointer shrink-0 min-h-[36px] ${
+              darkMode
+                ? 'bg-slate-800/90 border-sky-400/35 text-sky-200 hover:bg-slate-800'
+                : 'bg-white/70 border-sky-900/15 text-slate-700 hover:bg-white/95'
+            }`}
+          >
+            {darkMode ? (
+              <Moon className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            )}
+            <span className="hidden sm:inline whitespace-nowrap">
+              {darkMode ? 'Dark' : 'Light'}
+            </span>
+            <span
+              aria-hidden="true"
+              className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors ${
+                darkMode ? 'bg-sky-500 justify-end' : 'bg-slate-300/90 justify-start'
+              }`}
+            >
+              <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+            </span>
+          </button>
         </div>
       </header>
 
