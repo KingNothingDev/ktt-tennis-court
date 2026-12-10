@@ -1166,14 +1166,14 @@ function CourtBookingWorkspace() {
           </a>
 
           {/* Zone 2: 4 clean single-line navigation links */}
-          <nav className="hidden md:flex items-center gap-7 text-[15px] font-medium text-slate-500">
+          <nav className="hidden md:flex items-center gap-7 text-[15px] font-medium text-[#4E759B]">
             <button
               type="button"
               onClick={() => setActiveTab('booking')}
               className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'booking'
-                  ? 'border-emerald-700 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                  ? 'border-[#6B1D2F] text-[#E86320] font-semibold'
+                  : 'border-transparent text-[#4E759B] hover:text-[#3B6287] hover:border-[#4E759B]/50'
               }`}
             >
               Court Booking
@@ -1183,8 +1183,8 @@ function CourtBookingWorkspace() {
               onClick={() => setActiveTab('monthly')}
               className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'monthly'
-                  ? 'border-emerald-700 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                  ? 'border-[#6B1D2F] text-[#E86320] font-semibold'
+                  : 'border-transparent text-[#4E759B] hover:text-[#3B6287] hover:border-[#4E759B]/50'
               }`}
             >
               Monthly Report
@@ -1200,10 +1200,10 @@ function CourtBookingWorkspace() {
               }
               className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                 !unlockedProtectedTabs.maintenance
-                  ? 'border-transparent text-slate-400 opacity-70 hover:opacity-100 hover:text-slate-600'
+                  ? 'border-transparent text-[#4E759B]/65 hover:text-[#4E759B]'
                   : activeTab === 'maintenance'
-                  ? 'border-emerald-700 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                  ? 'border-[#6B1D2F] text-[#E86320] font-semibold'
+                  : 'border-transparent text-[#4E759B] hover:text-[#3B6287] hover:border-[#4E759B]/50'
               }`}
             >
               {!unlockedProtectedTabs.maintenance && <Lock className="w-3.5 h-3.5 shrink-0" />}
@@ -1220,10 +1220,10 @@ function CourtBookingWorkspace() {
               }
               className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                 !unlockedProtectedTabs.admin
-                  ? 'border-transparent text-slate-400 opacity-70 hover:opacity-100 hover:text-slate-600'
+                  ? 'border-transparent text-[#4E759B]/65 hover:text-[#4E759B]'
                   : activeTab === 'admin'
-                  ? 'border-emerald-700 text-slate-900 font-semibold'
-                  : 'border-transparent hover:text-slate-900 hover:border-slate-300'
+                  ? 'border-[#6B1D2F] text-[#E86320] font-semibold'
+                  : 'border-transparent text-[#4E759B] hover:text-[#3B6287] hover:border-[#4E759B]/50'
               }`}
             >
               {!unlockedProtectedTabs.admin && <Lock className="w-3.5 h-3.5 shrink-0" />}
@@ -1239,8 +1239,8 @@ function CourtBookingWorkspace() {
         <div className="px-1 sm:px-0 space-y-1.5">
           <h1 className="text-[26px] sm:text-[34px] font-bold text-white font-display tracking-[-0.03em] leading-[1.15] drop-shadow-[0_2px_12px_rgba(2,6,23,0.72)]">
             {activeTab === 'booking' && 'Court Schedule & Reservations'}
-            {activeTab === 'monthly' && 'Monthly Bookings & Rental Ledger'}
-            {activeTab === 'maintenance' && 'Court Surface & Maintenance'}
+            {activeTab === 'monthly' && 'Monthly Booking And Payment Status'}
+            {activeTab === 'maintenance' && 'Court Surface, Maintenance & Event'}
             {activeTab === 'admin' && 'Admin Rates & Player Directory'}
           </h1>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px] sm:text-[14px] text-slate-200/90 drop-shadow-[0_1px_6px_rgba(2,6,23,0.75)]">
@@ -1705,7 +1705,7 @@ function CourtBookingWorkspace() {
                   className="w-full py-3 px-5 text-[15px] font-semibold text-emerald-900 bg-emerald-600/12 hover:bg-emerald-600/18 border border-emerald-600/20 rounded-full ios-pressable flex items-center justify-center gap-2 min-h-[48px] cursor-pointer"
                 >
                   <Repeat className="w-4 h-4 shrink-0" />
-                  <span>Quick Booking ( same slot every week )</span>
+                  <span>Quick Booking ( Same Slot - Every Week )</span>
                 </button>
               </div>
 
@@ -1723,7 +1723,7 @@ function CourtBookingWorkspace() {
                     </div>
                     <div className="flex items-center gap-1.5 text-[14px] font-semibold text-slate-600 font-mono tabular-nums">
                       <Calendar className="w-4 h-4 text-emerald-700" />
-                      <span>{selectedDate}</span>
+                      <span>{formatDDMMYYYY(selectedDate)}</span>
                     </div>
                   </div>
 
@@ -2132,11 +2132,11 @@ function CourtBookingWorkspace() {
                                   <span
                                     className={
                                       row.paymentStatus === 'paid'
-                                        ? 'font-semibold text-emerald-700'
-                                        : 'font-semibold text-amber-700'
+                                        ? 'font-semibold uppercase text-emerald-700'
+                                        : 'font-semibold uppercase text-amber-700'
                                     }
                                   >
-                                    {row.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                                    {row.paymentStatus === 'paid' ? 'PAID' : 'UNPAID'}
                                   </span>
                                   {row.adminNote && (
                                     <>
@@ -3205,7 +3205,7 @@ function CourtBookingWorkspace() {
                     type="submit"
                     className="px-5 py-2.5 text-[14px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] min-h-[44px] cursor-pointer"
                   >
-                    Unlock & Edit Total
+                    Unlock & Pay
                   </button>
                 </div>
               </form>
@@ -3803,21 +3803,6 @@ function CourtBookingWorkspace() {
                   </div>
                 </div>
 
-                {/* 5. Optional Booking Notes */}
-                <div className="space-y-1.5">
-                  <label className="block text-[13px] font-semibold text-slate-600">
-                    Booking Notes (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={200}
-                    value={quickBookingNotes}
-                    onChange={(e) => setQuickBookingNotes(e.target.value)}
-                    placeholder="e.g. Monthly coaching schedule, club team training"
-                    className="w-full px-3.5 py-2.5 text-[14px] ios-field rounded-[14px] min-h-[44px]"
-                  />
-                </div>
-
                 {/* Live Summary Preview */}
                 <div className="p-4 rounded-[20px] bg-slate-900/[0.032] border border-slate-900/[0.06] space-y-2">
                   <div className="flex items-center justify-between gap-3">
@@ -3890,6 +3875,21 @@ function CourtBookingWorkspace() {
                     </span>
                   </button>
                 </div>
+
+                {/* 5. Optional Booking Notes */}
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-semibold text-slate-600">
+                    Booking Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={quickBookingNotes}
+                    onChange={(e) => setQuickBookingNotes(e.target.value)}
+                    placeholder="e.g. Monthly coaching schedule, club team training"
+                    className="w-full px-3.5 py-2.5 text-[14px] ios-field rounded-[14px] min-h-[44px]"
+                  />
+                </div>
               </form>
             </motion.div>
           </motion.div>
@@ -3906,7 +3906,7 @@ function CourtBookingWorkspace() {
               referrerPolicy="no-referrer"
               className="w-6 h-6 rounded-[8px] object-cover ring-1 ring-slate-900/10 shrink-0"
             />
-            <span>KELAB TENIS TAIPING — Tennis Booking & Rental Management · Created by xKINGx</span>
+            <span>KELAB TENIS TAIPING — Tennis Booking & Rental Management · Created by KingNothing</span>
           </div>
           <span>Currency: Malaysian Ringgit (MYR) · Rain Cancellation Waiver Policy Active</span>
         </div>
