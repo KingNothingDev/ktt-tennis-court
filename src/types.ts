@@ -102,6 +102,33 @@ export interface MaintenanceTask {
   updatedAt?: unknown;
 }
 
+export type PaymentSlipMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
+
+export interface PaymentSlip {
+  id: string; // `${month}_${playerId}`
+  clubId: string;
+  month: string; // YYYY-MM
+  playerId: string;
+  playerName: string;
+  fileName: string;
+  uploadedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PaymentSlipFile {
+  id: string; // `${month}_${playerId}`
+  clubId: string;
+  month: string; // YYYY-MM
+  playerId: string;
+  fileName: string;
+  mimeType: PaymentSlipMimeType;
+  imageDataUrl: string;
+  uploadedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export const COURTS: CourtId[] = ['Court A', 'Court B'];
 
 export const DEFAULT_SLOTS: Omit<SlotPricing, 'clubId' | 'updatedBy' | 'createdAt' | 'updatedAt'>[] = [
@@ -169,6 +196,8 @@ export const VALIDATION_CONSTRAINTS = {
   MAINT_TITLE_MAX: 100,
   MAINT_TECH_MAX: 80,
   MAINT_NOTES_MAX: 300,
+  SLIP_FILENAME_MAX: 120,
+  SLIP_DATA_URL_MAX: 350000,
   MAX_SLOT_FEE: 10000,
   MAX_MONTHLY_TOTAL: 100000,
 } as const;
@@ -184,6 +213,10 @@ export function makeBookingDocId(date: string, courtId: CourtId, slotId: SlotId)
 }
 
 export function makeMonthlyAdjustmentDocId(month: string, playerId: string): string {
+  return sanitizeId(`${month}_${playerId}`);
+}
+
+export function makePaymentSlipDocId(month: string, playerId: string): string {
   return sanitizeId(`${month}_${playerId}`);
 }
 

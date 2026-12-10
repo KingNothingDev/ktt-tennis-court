@@ -28,6 +28,8 @@ import {
   Repeat,
   Moon,
   Sun,
+  Upload,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useCourtStore } from './useCourtStore';
 import {
@@ -39,7 +41,11 @@ import {
   MaintenanceSlotId,
   MaintenanceStatus,
   MembershipType,
+  PaymentSlip,
+  PaymentSlipFile,
+  PaymentSlipMimeType,
   SlotId,
+  VALIDATION_CONSTRAINTS,
 } from './types';
 
 // Error Boundary to surface structured Firestore permission errors cleanly
@@ -216,6 +222,77 @@ function getMatchingDatesInMonth(monthStr: string, weekdays: number[]): string[]
   return matches;
 }
 
+async function compressPaymentSlipImage(file: File): Promise<{
+  fileName: string;
+  mimeType: PaymentSlipMimeType;
+  imageDataUrl: string;
+}> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file (JPG, PNG, or WEBP).');
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('Image file is too large (max 15 MB).');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Unable to read the selected image.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Unable to read the selected image.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Unsupported image format. Please use JPG, PNG, or WEBP.'));
+    image.src = rawDataUrl;
+  });
+
+  const maxTargetChars = VALIDATION_CONSTRAINTS.SLIP_DATA_URL_MAX - 15000;
+  const attempts: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 1200, quality: 0.78 },
+    { maxDim: 960, quality: 0.68 },
+    { maxDim: 760, quality: 0.56 },
+    { maxDim: 600, quality: 0.45 },
+  ];
+
+  const baseName = file.name.replace(/\.[^.]+$/, '') || 'payment-slip';
+  const cleanFileName = `${baseName.slice(0, VALIDATION_CONSTRAINTS.SLIP_FILENAME_MAX - 4)}.jpg`;
+
+  for (const attempt of attempts) {
+    const scale = Math.min(1, attempt.maxDim / Math.max(img.width, img.height, 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image processing is not available in this browser.');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const compressed = canvas.toDataURL('image/jpeg', attempt.quality);
+    if (compressed.length <= maxTargetChars) {
+      return {
+        fileName: cleanFileName,
+        mimeType: 'image/jpeg',
+        imageDataUrl: compressed,
+      };
+    }
+  }
+
+  throw new Error('Image could not be compressed enough. Please upload a smaller screenshot or photo.');
+}
+
 function CourtBookingWorkspace() {
   const {
     cloudLoading,
@@ -224,7 +301,9 @@ function CourtBookingWorkspace() {
     slotPricing,
     monthlyAdjustments,
     maintenanceTasks,
+    paymentSlips,
     addPlayer,
+    updatePlayer,
     deletePlayer,
     createMultiSlotBookings,
     createRecurringBookings,
@@ -237,6 +316,9 @@ function CourtBookingWorkspace() {
     addMaintenanceTask,
     updateMaintenanceStatus,
     deleteMaintenanceTask,
+    uploadPaymentSlip,
+    getPaymentSlipFile,
+    deletePaymentSlip,
   } = useCourtStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('booking');
@@ -350,9 +432,13 @@ function CourtBookingWorkspace() {
     message: string;
   } | null>(null);
 
-  // Admin Slot Rate Drafts
+  // Admin Slot Rate Drafts & Player Edit State
   const [slotFeeDrafts, setSlotFeeDrafts] = useState<Record<string, string>>({});
   const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [editPlayerName, setEditPlayerName] = useState<string>('');
+  const [editPlayerType, setEditPlayerType] = useState<MembershipType>('Member');
+  const [isSavingPlayerEdit, setIsSavingPlayerEdit] = useState<boolean>(false);
 
   // Keep selectedPlayerId valid when players list updates
   const effectivePlayerId = useMemo(() => {
@@ -863,6 +949,165 @@ function CourtBookingWorkspace() {
     setEditingMonthlyPlayerId(null);
   };
 
+  // Payment Slip Proof-of-Payment Map & Modal State
+  const monthlyPaymentSlipMap = useMemo(() => {
+    const map = new Map<string, PaymentSlip>();
+    for (const slip of paymentSlips) {
+      if (slip.month === selectedMonth) {
+        map.set(slip.playerId, slip);
+      }
+    }
+    return map;
+  }, [paymentSlips, selectedMonth]);
+
+  const [slipModalPlayerId, setSlipModalPlayerId] = useState<string | null>(null);
+  const [loadedSlipFile, setLoadedSlipFile] = useState<PaymentSlipFile | null>(null);
+  const [isLoadingSlipFile, setIsLoadingSlipFile] = useState(false);
+  const [pendingSlipUpload, setPendingSlipUpload] = useState<{
+    fileName: string;
+    mimeType: PaymentSlipMimeType;
+    imageDataUrl: string;
+  } | null>(null);
+  const [isCompressingSlip, setIsCompressingSlip] = useState(false);
+  const [isUploadingSlip, setIsUploadingSlip] = useState(false);
+  const [isDeletingSlip, setIsDeletingSlip] = useState(false);
+  const [confirmDeleteSlip, setConfirmDeleteSlip] = useState(false);
+  const [slipModalError, setSlipModalError] = useState<string | null>(null);
+  const [slipModalSuccess, setSlipModalSuccess] = useState<string | null>(null);
+
+  const slipModalPlayer = useMemo(() => {
+    if (!slipModalPlayerId) return null;
+    return monthlyPlayerSummaries.find((r) => r.playerId === slipModalPlayerId) || null;
+  }, [slipModalPlayerId, monthlyPlayerSummaries]);
+
+  const slipModalMeta = useMemo(() => {
+    if (!slipModalPlayerId) return null;
+    return monthlyPaymentSlipMap.get(slipModalPlayerId) || null;
+  }, [slipModalPlayerId, monthlyPaymentSlipMap]);
+
+  const openPaymentSlipModal = async (row: PlayerMonthlySummary) => {
+    setSlipModalPlayerId(row.playerId);
+    setPendingSlipUpload(null);
+    setLoadedSlipFile(null);
+    setConfirmDeleteSlip(false);
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+
+    const existingMeta = monthlyPaymentSlipMap.get(row.playerId);
+    if (existingMeta) {
+      setIsLoadingSlipFile(true);
+      try {
+        const fileDoc = await getPaymentSlipFile(selectedMonth, row.playerId);
+        setLoadedSlipFile(fileDoc);
+      } catch (err) {
+        setSlipModalError(
+          err instanceof Error ? err.message : 'Unable to load payment slip image.'
+        );
+      } finally {
+        setIsLoadingSlipFile(false);
+      }
+    } else {
+      setIsLoadingSlipFile(false);
+    }
+  };
+
+  const closePaymentSlipModal = () => {
+    setSlipModalPlayerId(null);
+    setLoadedSlipFile(null);
+    setPendingSlipUpload(null);
+    setConfirmDeleteSlip(false);
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+  };
+
+  const handleSelectSlipFile = async (file: File | null) => {
+    if (!file) return;
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+    setConfirmDeleteSlip(false);
+    setIsCompressingSlip(true);
+    try {
+      const prepared = await compressPaymentSlipImage(file);
+      setPendingSlipUpload(prepared);
+    } catch (err) {
+      setSlipModalError(
+        err instanceof Error ? err.message : 'Unable to process the selected image.'
+      );
+    } finally {
+      setIsCompressingSlip(false);
+    }
+  };
+
+  const handleConfirmSlipUpload = async () => {
+    if (!slipModalPlayer || !pendingSlipUpload) return;
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+    setIsUploadingSlip(true);
+    try {
+      await uploadPaymentSlip({
+        month: selectedMonth,
+        playerId: slipModalPlayer.playerId,
+        playerName: slipModalPlayer.playerName,
+        fileName: pendingSlipUpload.fileName,
+        mimeType: pendingSlipUpload.mimeType,
+        imageDataUrl: pendingSlipUpload.imageDataUrl,
+      });
+      setLoadedSlipFile({
+        id: `${selectedMonth}_${slipModalPlayer.playerId}`,
+        clubId: 'court_club_main',
+        month: selectedMonth,
+        playerId: slipModalPlayer.playerId,
+        fileName: pendingSlipUpload.fileName,
+        mimeType: pendingSlipUpload.mimeType,
+        imageDataUrl: pendingSlipUpload.imageDataUrl,
+        uploadedBy: 'club_shared_sync',
+      });
+      setPendingSlipUpload(null);
+      setSlipModalSuccess('Payment slip uploaded and saved as proof of payment.');
+    } catch (err) {
+      setSlipModalError(
+        err instanceof Error ? err.message : 'Failed to upload payment slip.'
+      );
+    } finally {
+      setIsUploadingSlip(false);
+    }
+  };
+
+  const handleDeletePaymentSlip = async () => {
+    if (!slipModalPlayer) return;
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+    setIsDeletingSlip(true);
+    try {
+      await deletePaymentSlip(selectedMonth, slipModalPlayer.playerId);
+      setLoadedSlipFile(null);
+      setPendingSlipUpload(null);
+      setConfirmDeleteSlip(false);
+      setSlipModalSuccess('Payment slip removed.');
+    } catch (err) {
+      setSlipModalError(
+        err instanceof Error ? err.message : 'Failed to remove payment slip.'
+      );
+    } finally {
+      setIsDeletingSlip(false);
+    }
+  };
+
+  const handleDownloadSlipImage = () => {
+    if (!loadedSlipFile || !slipModalPlayer) return;
+    const link = document.createElement('a');
+    link.href = loadedSlipFile.imageDataUrl;
+    const safePlayer = slipModalPlayer.playerName
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .toLowerCase();
+    link.download = `payment-slip-${selectedMonth}-${safePlayer || 'player'}.jpg`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   // Active player summary for the Receipt Popup Modal
   const receiptPlayerSummary = useMemo(() => {
     if (!receiptPlayerId) return null;
@@ -1139,6 +1384,28 @@ function CourtBookingWorkspace() {
     await updateSlotStandardFee(slotId, nextFee);
     setAdminFeedback(`Updated slot ${slotId} standard rental fee to ${formatMYR(nextFee)}.`);
     setTimeout(() => setAdminFeedback(null), 3500);
+  };
+
+  const startEditPlayer = (player: { id: string; name: string; membershipType: MembershipType }) => {
+    setEditingPlayerId(player.id);
+    setEditPlayerName(player.name);
+    setEditPlayerType(player.membershipType);
+  };
+
+  const handleSavePlayerEdit = async (e: React.FormEvent, playerId: string) => {
+    e.preventDefault();
+    setIsSavingPlayerEdit(true);
+    try {
+      await updatePlayer(playerId, editPlayerName, editPlayerType);
+      const cleanName = editPlayerName.trim();
+      setEditingPlayerId(null);
+      setAdminFeedback(`Updated player "${cleanName}" (${editPlayerType}).`);
+      setTimeout(() => setAdminFeedback(null), 3500);
+    } catch (err) {
+      setAdminFeedback(err instanceof Error ? err.message : 'Failed to update player.');
+    } finally {
+      setIsSavingPlayerEdit(false);
+    }
   };
 
   return (
@@ -2229,13 +2496,32 @@ function CourtBookingWorkspace() {
                                       View Receipt
                                     </button>
                                   )}
+                                  {monthlyPaymentSlipMap.has(row.playerId) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPaymentSlipModal(row)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/14 hover:bg-sky-500/22 ring-1 ring-sky-600/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
+                                    >
+                                      <ImageIcon className="w-3.5 h-3.5" />
+                                      View Payment Slip
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPaymentSlipModal(row)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/12 hover:bg-sky-500/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
+                                    >
+                                      <Upload className="w-3.5 h-3.5" />
+                                      Upload Payment Slip
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => startEditMonthlyRow(row)}
                                     className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.055] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[30px] cursor-pointer"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
-                                    Receive Payment
+                                    Process Payment
                                   </button>
                                 </div>
                               )}
@@ -2938,30 +3224,99 @@ function CourtBookingWorkspace() {
                     </form>
                   </div>
                   <div className="divide-y divide-slate-900/[0.06] max-h-96 overflow-y-auto">
-                    {players.map((p) => (
-                      <div
-                        key={p.id}
-                        className="px-5 py-1.5 flex items-center justify-between text-[14px] hover:bg-white/60 transition-colors"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-semibold text-slate-900 truncate">{p.name}</span>
-                          <span aria-hidden="true" className="text-slate-300 shrink-0">
-                            |
-                          </span>
-                          <span className="text-[13px] font-medium text-slate-500 shrink-0">
-                            {p.membershipType}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => deletePlayer(p.id)}
-                          className="w-8 h-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer shrink-0"
-                          title="Delete player"
+                    {players.map((p) => {
+                      const isEditingPlayer = editingPlayerId === p.id;
+
+                      if (isEditingPlayer) {
+                        return (
+                          <form
+                            key={p.id}
+                            onSubmit={(e) => handleSavePlayerEdit(e, p.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setEditingPlayerId(null);
+                            }}
+                            className="px-4 py-2 flex flex-wrap items-center gap-2 bg-emerald-500/[0.06]"
+                          >
+                            <input
+                              type="text"
+                              required
+                              autoFocus
+                              maxLength={80}
+                              value={editPlayerName}
+                              onChange={(e) => setEditPlayerName(e.target.value)}
+                              aria-label="Edit player name"
+                              className="flex-1 min-w-[140px] px-2.5 py-1 text-[14px] font-medium ios-field rounded-[10px] min-h-[34px]"
+                            />
+                            <select
+                              value={editPlayerType}
+                              onChange={(e) =>
+                                setEditPlayerType(e.target.value as MembershipType)
+                              }
+                              aria-label="Edit player category"
+                              className="px-2.5 py-1 text-[13px] font-medium ios-field rounded-[10px] min-h-[34px]"
+                            >
+                              <option value="Team">Team</option>
+                              <option value="Coach">Coach</option>
+                              <option value="Member">Member</option>
+                              <option value="Guest">Guest</option>
+                            </select>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="submit"
+                                disabled={isSavingPlayerEdit}
+                                className="px-3 py-1 text-[12px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 rounded-full ios-pressable min-h-[32px] cursor-pointer"
+                              >
+                                {isSavingPlayerEdit ? 'Saving...' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPlayerId(null)}
+                                className="px-2.5 py-1 text-[12px] font-medium text-slate-500 hover:text-slate-900 min-h-[32px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={p.id}
+                          className="px-5 py-1.5 flex items-center justify-between gap-2 text-[14px] hover:bg-white/60 transition-colors"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-semibold text-slate-900 truncate">{p.name}</span>
+                            <span aria-hidden="true" className="text-slate-300 shrink-0">
+                              |
+                            </span>
+                            <span className="text-[13px] font-medium text-slate-500 shrink-0">
+                              {p.membershipType}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditPlayer(p)}
+                              className="w-8 h-8 rounded-full text-slate-400 hover:text-emerald-700 hover:bg-emerald-500/10 flex items-center justify-center ios-pressable cursor-pointer"
+                              title="Edit player"
+                              aria-label={`Edit ${p.name}`}
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePlayer(p.id)}
+                              className="w-8 h-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer"
+                              title="Delete player"
+                              aria-label={`Delete ${p.name}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               </div>
@@ -3943,6 +4298,247 @@ function CourtBookingWorkspace() {
                   />
                 </div>
               </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Proof of Payment Slip Upload & Viewer Modal */}
+      <AnimatePresence>
+        {slipModalPlayer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/45 backdrop-blur-md overflow-y-auto"
+            onClick={closePaymentSlipModal}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg my-auto bg-white/92 backdrop-blur-2xl rounded-[32px] border border-white/80 shadow-[0_28px_72px_-16px_rgba(15,23,42,0.34)] overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="px-6 py-5 border-b border-slate-900/[0.07] flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-[14px] bg-sky-500/14 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
+                    {slipModalMeta ? (
+                      <ImageIcon className="w-5 h-5" />
+                    ) : (
+                      <Upload className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-[19px] font-bold tracking-[-0.02em] text-slate-900">
+                      Proof of Payment Slip
+                    </h3>
+                    <p className="text-[13px] text-slate-500 mt-0.5">
+                      {slipModalPlayer.playerName} · {formatReadableMonth(selectedMonth)} ·{' '}
+                      <span className="font-mono font-semibold text-slate-700">
+                        {formatMYR(slipModalPlayer.finalPayableTotal)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePaymentSlipModal}
+                  aria-label="Close payment slip modal"
+                  className="w-9 h-9 rounded-full bg-slate-900/[0.06] hover:bg-slate-900/[0.12] flex items-center justify-center text-slate-600 ios-pressable cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+                {/* Pending new image preview before upload */}
+                {pendingSlipUpload ? (
+                  <div className="space-y-3.5">
+                    <div className="rounded-[20px] overflow-hidden border border-sky-600/25 bg-slate-900/[0.03] p-2">
+                      <img
+                        src={pendingSlipUpload.imageDataUrl}
+                        alt={`Payment slip preview for ${slipModalPlayer.playerName}`}
+                        className="w-full max-h-[380px] object-contain rounded-[14px]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-[12px] text-slate-500 px-1">
+                      <span className="truncate font-medium text-slate-700">
+                        {pendingSlipUpload.fileName}
+                      </span>
+                      <span className="shrink-0 font-semibold text-sky-700">
+                        Ready to upload
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <label className="px-4 py-2 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[40px] inline-flex items-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Choose Another</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            e.target.value = '';
+                            void handleSelectSlipFile(f);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setPendingSlipUpload(null)}
+                        className="px-4 py-2 text-[13px] font-semibold text-slate-500 hover:text-slate-900 min-h-[40px] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isUploadingSlip}
+                        onClick={handleConfirmSlipUpload}
+                        className="px-5 py-2 text-[13px] font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-full ios-pressable min-h-[40px] inline-flex items-center gap-1.5 shadow-[0_4px_14px_-2px_rgba(4,120,87,0.35)] cursor-pointer disabled:opacity-60"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>{isUploadingSlip ? 'Uploading...' : 'Upload Payment Slip'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : isLoadingSlipFile ? (
+                  <div className="py-12 text-center space-y-2">
+                    <div className="w-8 h-8 mx-auto rounded-full border-2 border-sky-600/30 border-t-sky-600 animate-spin" />
+                    <p className="text-[13px] font-medium text-slate-500">
+                      Loading payment slip image...
+                    </p>
+                  </div>
+                ) : loadedSlipFile ? (
+                  <div className="space-y-3.5">
+                    <div className="rounded-[20px] overflow-hidden border border-slate-900/[0.08] bg-slate-900/[0.03] p-2">
+                      <img
+                        src={loadedSlipFile.imageDataUrl}
+                        alt={`Uploaded payment slip for ${slipModalPlayer.playerName}`}
+                        className="w-full max-h-[400px] object-contain rounded-[14px]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500 px-1">
+                      <span className="truncate font-medium text-slate-700">
+                        {loadedSlipFile.fileName}
+                      </span>
+                      <span className="font-semibold text-emerald-700">
+                        Proof of payment attached
+                      </span>
+                    </div>
+
+                    {confirmDeleteSlip ? (
+                      <div className="p-3.5 rounded-[16px] bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[13px] font-medium text-rose-800">
+                          Remove this payment slip image?
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSlip(false)}
+                            className="px-3 py-1.5 text-[12px] font-semibold text-slate-700 bg-white/80 rounded-full hover:bg-white cursor-pointer"
+                          >
+                            Keep
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeletingSlip}
+                            onClick={handleDeletePaymentSlip}
+                            className="px-3.5 py-1.5 text-[12px] font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-full ios-pressable cursor-pointer disabled:opacity-60"
+                          >
+                            {isDeletingSlip ? 'Removing...' : 'Confirm Remove'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSlip(true)}
+                          className="px-3.5 py-2 text-[13px] font-semibold text-rose-700 bg-rose-500/10 hover:bg-rose-500/18 rounded-full ios-pressable min-h-[40px] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleDownloadSlipImage}
+                            className="px-4 py-2 text-[13px] font-semibold text-slate-700 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[40px] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                          <label className="px-4 py-2 text-[13px] font-semibold text-white bg-sky-700 hover:bg-sky-600 rounded-full ios-pressable min-h-[40px] inline-flex items-center gap-1.5 cursor-pointer shadow-[0_4px_14px_-2px_rgba(3,105,161,0.3)]">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Replace Slip</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                e.target.value = '';
+                                void handleSelectSlipFile(f);
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedFile = e.dataTransfer.files?.[0] || null;
+                      void handleSelectSlipFile(droppedFile);
+                    }}
+                    className="block rounded-[22px] border-2 border-dashed border-sky-600/30 bg-sky-500/[0.05] hover:bg-sky-500/[0.09] hover:border-sky-600/50 transition-colors p-8 text-center cursor-pointer"
+                  >
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={isCompressingSlip}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        void handleSelectSlipFile(f);
+                      }}
+                    />
+                    <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/15 text-sky-700 flex items-center justify-center mb-3">
+                      <Upload className="w-6 h-6" />
+                    </div>
+                    <p className="text-[15px] font-bold text-slate-900">
+                      {isCompressingSlip
+                        ? 'Preparing payment slip image...'
+                        : 'Tap or drop payment slip image here'}
+                    </p>
+                    <p className="text-[13px] text-slate-500 mt-1">
+                      Upload bank transfer receipt or DuitNow QR screenshot (JPG, PNG, WEBP)
+                    </p>
+                  </label>
+                )}
+
+                {slipModalError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-[14px] text-[13px] font-medium text-rose-800">
+                    {slipModalError}
+                  </div>
+                )}
+
+                {slipModalSuccess && (
+                  <div className="p-3 bg-emerald-500/12 border border-emerald-600/25 rounded-[14px] text-[13px] font-medium text-emerald-800">
+                    {slipModalSuccess}
+                  </div>
+                )}
+              </div>
             </motion.div>
           </motion.div>
         )}

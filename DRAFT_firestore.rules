@@ -194,6 +194,53 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPaymentSlip(data) {
+      return data.keys().hasAll([
+          'clubId', 'month', 'playerId', 'playerName',
+          'fileName', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clubId', 'month', 'playerId', 'playerName',
+          'fileName', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.clubId is string && data.clubId.size() <= 32 && data.clubId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clubId == 'court_club_main' &&
+        data.month is string && data.month.size() == 7 && data.month.matches('^\\d{4}-\\d{2}$') &&
+        data.playerId is string && data.playerId.size() >= 1 && data.playerId.size() <= 128 && data.playerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+        isMatchingActor(data.uploadedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentSlipFile(data) {
+      return data.keys().hasAll([
+          'clubId', 'month', 'playerId', 'fileName',
+          'mimeType', 'imageDataUrl', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clubId', 'month', 'playerId', 'fileName',
+          'mimeType', 'imageDataUrl', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.clubId is string && data.clubId.size() <= 32 && data.clubId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clubId == 'court_club_main' &&
+        data.month is string && data.month.size() == 7 && data.month.matches('^\\d{4}-\\d{2}$') &&
+        data.playerId is string && data.playerId.size() >= 1 && data.playerId.size() <= 128 && data.playerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+        data.mimeType is string && data.mimeType.size() <= 32 &&
+        (data.mimeType == 'image/jpeg' || data.mimeType == 'image/png' || data.mimeType == 'image/webp') &&
+        data.imageDataUrl is string && data.imageDataUrl.size() >= 24 && data.imageDataUrl.size() <= 350000 &&
+        (
+          data.imageDataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          data.imageDataUrl[0:22] == 'data:image/png;base64,' ||
+          data.imageDataUrl[0:23] == 'data:image/webp;base64,'
+        ) &&
+        isMatchingActor(data.uploadedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Admins Collection
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
@@ -305,6 +352,44 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(maintenanceId) && (isAdmin() || existing().clubId == 'court_club_main');
+    }
+
+    // 7. Payment Slip Metadata Collection
+    match /paymentSlips/{slipId} {
+      allow get: if isValidId(slipId) && (resource == null || resource.data.clubId == 'court_club_main');
+      allow list: if resource.data.clubId == 'court_club_main';
+      allow create: if isValidId(slipId) && isValidPaymentSlip(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/players/$(incoming().playerId));
+      allow update: if isValidId(slipId) && isValidPaymentSlip(incoming()) &&
+        incoming().month == existing().month &&
+        incoming().playerId == existing().playerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'fileName', 'uploadedBy', 'updatedAt'])
+        );
+      allow delete: if isValidId(slipId) && (isAdmin() || existing().clubId == 'court_club_main');
+    }
+
+    // 8. Payment Slip Image Payloads Collection (On-Demand Get Only — No List)
+    match /paymentSlipFiles/{slipId} {
+      allow get: if isValidId(slipId) && (resource == null || resource.data.clubId == 'court_club_main');
+      allow list: if false;
+      allow create: if isValidId(slipId) && isValidPaymentSlipFile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/players/$(incoming().playerId));
+      allow update: if isValidId(slipId) && isValidPaymentSlipFile(incoming()) &&
+        incoming().month == existing().month &&
+        incoming().playerId == existing().playerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'mimeType', 'imageDataUrl', 'uploadedBy', 'updatedAt'])
+        );
+      allow delete: if isValidId(slipId) && (isAdmin() || existing().clubId == 'court_club_main');
     }
   }
 }

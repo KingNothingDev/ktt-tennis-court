@@ -30,8 +30,12 @@ import {
   MaintenanceTask,
   makeBookingDocId,
   makeMonthlyAdjustmentDocId,
+  makePaymentSlipDocId,
   MembershipType,
   MonthlyAdjustment,
+  PaymentSlip,
+  PaymentSlipFile,
+  PaymentSlipMimeType,
   Player,
   sanitizeId,
   SlotId,
@@ -101,6 +105,7 @@ export function useCourtStore() {
   );
   const [monthlyAdjustments, setMonthlyAdjustments] = useState<MonthlyAdjustment[]>([]);
   const [maintenanceTasks, setMaintenanceTasks] = useState<MaintenanceTask[]>([]);
+  const [paymentSlips, setPaymentSlips] = useState<PaymentSlip[]>([]);
 
   // Real-time Firestore listeners active automatically across all devices without login
   useEffect(() => {
@@ -275,12 +280,30 @@ export function useCourtStore() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'maintenance')
     );
 
+    const paymentSlipsQuery = query(
+      collection(db, 'paymentSlips'),
+      where('clubId', '==', CLUB_ID),
+      limit(500)
+    );
+    const unsubPaymentSlips = onSnapshot(
+      paymentSlipsQuery,
+      (snapshot) => {
+        const list: PaymentSlip[] = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<PaymentSlip, 'id'>),
+          id: d.id,
+        }));
+        setPaymentSlips(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'paymentSlips')
+    );
+
     return () => {
       unsubPlayers();
       unsubSlots();
       unsubBookings();
       unsubAdjustments();
       unsubMaintenance();
+      unsubPaymentSlips();
     };
   }, []);
 
@@ -338,6 +361,109 @@ export function useCourtStore() {
       return newPlayer;
     },
     []
+  );
+
+  // 1b. Update Player (Direct Cloud Firestore Sync + sync renamed playerName to existing bookings/adjustments)
+  const updatePlayer = useCallback(
+    async (
+      playerId: string,
+      name: string,
+      membershipType: MembershipType
+    ): Promise<void> => {
+      const cleanName = name.trim().slice(0, VALIDATION_CONSTRAINTS.PLAYER_NAME_MAX);
+      if (!cleanName) {
+        throw new Error('Player name is required.');
+      }
+      const existingPlayer = players.find((p) => p.id === playerId);
+      if (!existingPlayer) {
+        throw new Error('Player record not found.');
+      }
+
+      const nameChanged = existingPlayer.name !== cleanName;
+      const typeChanged = existingPlayer.membershipType !== membershipType;
+      if (!nameChanged && !typeChanged) {
+        return;
+      }
+
+      try {
+        await updateDoc(doc(db, 'players', playerId), {
+          name: cleanName,
+          membershipType,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `players/${playerId}`);
+      }
+
+      if (nameChanged) {
+        const BATCH_LIMIT = 400;
+        const playerBookings = bookings.filter(
+          (b) => b.playerId === playerId && b.playerName !== cleanName
+        );
+        for (let i = 0; i < playerBookings.length; i += BATCH_LIMIT) {
+          const chunk = playerBookings.slice(i, i + BATCH_LIMIT);
+          const batch = writeBatch(db);
+          for (const b of chunk) {
+            batch.update(doc(db, 'bookings', b.id), {
+              playerName: cleanName,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, 'bookings');
+          }
+        }
+
+        const playerAdjustments = monthlyAdjustments.filter(
+          (a) => a.playerId === playerId && a.playerName !== cleanName
+        );
+        if (playerAdjustments.length > 0) {
+          const actorId = getActorId();
+          for (let i = 0; i < playerAdjustments.length; i += BATCH_LIMIT) {
+            const chunk = playerAdjustments.slice(i, i + BATCH_LIMIT);
+            const batch = writeBatch(db);
+            for (const adj of chunk) {
+              batch.update(doc(db, 'monthlyAdjustments', adj.id), {
+                playerName: cleanName,
+                updatedBy: actorId,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            try {
+              await batch.commit();
+            } catch (err) {
+              handleFirestoreError(err, OperationType.UPDATE, 'monthlyAdjustments');
+            }
+          }
+        }
+
+        const playerSlips = paymentSlips.filter(
+          (s) => s.playerId === playerId && s.playerName !== cleanName
+        );
+        if (playerSlips.length > 0) {
+          const actorId = getActorId();
+          for (let i = 0; i < playerSlips.length; i += BATCH_LIMIT) {
+            const chunk = playerSlips.slice(i, i + BATCH_LIMIT);
+            const batch = writeBatch(db);
+            for (const slip of chunk) {
+              batch.update(doc(db, 'paymentSlips', slip.id), {
+                playerName: cleanName,
+                uploadedBy: actorId,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            try {
+              await batch.commit();
+            } catch (err) {
+              handleFirestoreError(err, OperationType.UPDATE, 'paymentSlips');
+            }
+          }
+        }
+      }
+    },
+    [bookings, monthlyAdjustments, paymentSlips, players]
   );
 
   // 2. Delete Player (Direct Cloud Firestore Sync)
@@ -671,9 +797,31 @@ export function useCourtStore() {
         }
       }
 
+      const targetSlips = paymentSlips.filter((s) => s.month === month);
+      if (targetSlips.length > 0) {
+        for (let i = 0; i < targetSlips.length; i += 200) {
+          const chunk = targetSlips.slice(i, i + 200);
+          const fileSnaps = await Promise.all(
+            chunk.map((s) => getDoc(doc(db, 'paymentSlipFiles', s.id)))
+          );
+          const batch = writeBatch(db);
+          chunk.forEach((slip, idx) => {
+            batch.delete(doc(db, 'paymentSlips', slip.id));
+            if (fileSnaps[idx]?.exists()) {
+              batch.delete(doc(db, 'paymentSlipFiles', slip.id));
+            }
+          });
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, 'paymentSlips');
+          }
+        }
+      }
+
       return targetBookings.length;
     },
-    [bookings, monthlyAdjustments]
+    [bookings, monthlyAdjustments, paymentSlips]
   );
 
   // 7. Admin Update Slot Default Rental Fee
@@ -889,6 +1037,129 @@ export function useCourtStore() {
     }
   }, []);
 
+  // 12. Upload or Replace Payment Slip (Proof of Payment Image)
+  const uploadPaymentSlip = useCallback(
+    async (params: {
+      month: string;
+      playerId: string;
+      playerName: string;
+      fileName: string;
+      mimeType: PaymentSlipMimeType;
+      imageDataUrl: string;
+    }): Promise<void> => {
+      const { month, playerId, playerName, fileName, mimeType, imageDataUrl } = params;
+      if (!VALIDATION_CONSTRAINTS.MONTH_REGEX.test(month)) {
+        throw new Error('Invalid billing month.');
+      }
+      if (!imageDataUrl || imageDataUrl.length > VALIDATION_CONSTRAINTS.SLIP_DATA_URL_MAX) {
+        throw new Error('Payment slip image is too large. Please try another image.');
+      }
+
+      const slipId = makePaymentSlipDocId(month, playerId);
+      const cleanPlayerName =
+        playerName.trim().slice(0, VALIDATION_CONSTRAINTS.PLAYER_NAME_MAX) || 'Player';
+      const cleanFileName =
+        fileName.trim().slice(0, VALIDATION_CONSTRAINTS.SLIP_FILENAME_MAX) || 'payment-slip.jpg';
+      const actorId = getActorId();
+
+      const metaRef = doc(db, 'paymentSlips', slipId);
+      const fileRef = doc(db, 'paymentSlipFiles', slipId);
+
+      try {
+        const [metaSnap, fileSnap] = await Promise.all([getDoc(metaRef), getDoc(fileRef)]);
+        const batch = writeBatch(db);
+
+        if (metaSnap.exists()) {
+          batch.update(metaRef, {
+            playerName: cleanPlayerName,
+            fileName: cleanFileName,
+            uploadedBy: actorId,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(metaRef, {
+            clubId: CLUB_ID,
+            month,
+            playerId,
+            playerName: cleanPlayerName,
+            fileName: cleanFileName,
+            uploadedBy: actorId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (fileSnap.exists()) {
+          batch.update(fileRef, {
+            fileName: cleanFileName,
+            mimeType,
+            imageDataUrl,
+            uploadedBy: actorId,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(fileRef, {
+            clubId: CLUB_ID,
+            month,
+            playerId,
+            fileName: cleanFileName,
+            mimeType,
+            imageDataUrl,
+            uploadedBy: actorId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `paymentSlips/${slipId}`);
+      }
+    },
+    []
+  );
+
+  // 13. Fetch Full Payment Slip Image On-Demand
+  const getPaymentSlipFile = useCallback(
+    async (month: string, playerId: string): Promise<PaymentSlipFile | null> => {
+      const slipId = makePaymentSlipDocId(month, playerId);
+      try {
+        const snap = await getDoc(doc(db, 'paymentSlipFiles', slipId));
+        if (!snap.exists()) return null;
+        return {
+          ...(snap.data() as Omit<PaymentSlipFile, 'id'>),
+          id: snap.id,
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `paymentSlipFiles/${slipId}`);
+        return null;
+      }
+    },
+    []
+  );
+
+  // 14. Delete Payment Slip (Metadata + Image Payload)
+  const deletePaymentSlip = useCallback(async (month: string, playerId: string): Promise<void> => {
+    const slipId = makePaymentSlipDocId(month, playerId);
+    const metaRef = doc(db, 'paymentSlips', slipId);
+    const fileRef = doc(db, 'paymentSlipFiles', slipId);
+    try {
+      const [metaSnap, fileSnap] = await Promise.all([getDoc(metaRef), getDoc(fileRef)]);
+      const batch = writeBatch(db);
+      if (metaSnap.exists()) {
+        batch.delete(metaRef);
+      }
+      if (fileSnap.exists()) {
+        batch.delete(fileRef);
+      }
+      if (metaSnap.exists() || fileSnap.exists()) {
+        await batch.commit();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `paymentSlips/${slipId}`);
+    }
+  }, []);
+
   return {
     cloudLoading,
     players,
@@ -896,7 +1167,9 @@ export function useCourtStore() {
     slotPricing,
     monthlyAdjustments,
     maintenanceTasks,
+    paymentSlips,
     addPlayer,
+    updatePlayer,
     deletePlayer,
     createMultiSlotBookings,
     createRecurringBookings,
@@ -909,5 +1182,8 @@ export function useCourtStore() {
     addMaintenanceTask,
     updateMaintenanceStatus,
     deleteMaintenanceTask,
+    uploadPaymentSlip,
+    getPaymentSlipFile,
+    deletePaymentSlip,
   };
 }
