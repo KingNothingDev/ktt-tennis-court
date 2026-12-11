@@ -1197,11 +1197,15 @@ function CourtBookingWorkspace() {
       // Header text
       ctx.fillStyle = '#022C22';
       ctx.font = 'bold 22px Outfit, sans-serif';
-      ctx.fillText('KELAB TENIS TAIPING', textStartX, 72);
+      ctx.fillText('KELAB TENIS TAIPING', textStartX, 69);
 
       ctx.fillStyle = '#475569';
-      ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('OFFICIAL COURT RENTAL RECEIPT', textStartX, 94);
+      ctx.font = '500 12px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('Reg. Number : 6452/2013', textStartX, 88);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('OFFICIAL COURT RENTAL RECEIPT', textStartX, 106);
 
       // PAID Stamp on top right
       ctx.save();
@@ -2114,7 +2118,7 @@ function CourtBookingWorkspace() {
                                     className={`p-4 rounded-[20px] border transition-colors space-y-2.5 ${
                                       isRain
                                         ? 'border-sky-200/90 bg-sky-50/85'
-                                        : 'border-rose-200/90 bg-rose-50/85'
+                                        : 'border-[#6B1D2F]/25 bg-[#EED5DC]/90'
                                     }`}
                                   >
                                     <div className="flex items-center justify-between gap-2">
@@ -3800,6 +3804,9 @@ function CourtBookingWorkspace() {
                       >
                         KELAB TENIS TAIPING
                       </h3>
+                      <p className="text-[12px] font-medium text-slate-600 mt-0.5">
+                        Reg. Number : 6452/2013
+                      </p>
                       <p className="text-[12px] font-semibold tracking-wider text-slate-500 uppercase mt-0.5">
                         OFFICIAL COURT RENTAL RECEIPT
                       </p>
