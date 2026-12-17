@@ -2115,121 +2115,84 @@ function CourtBookingWorkspace() {
                                 return (
                                   <div
                                     key={slot.slotId}
-                                    className={`relative overflow-hidden p-4 rounded-[20px] border transition-colors ${
+                                    className={`p-4 rounded-[20px] border transition-colors space-y-2.5 ${
                                       isRain
-                                        ? 'border-sky-300/60 bg-slate-900'
+                                        ? 'border-sky-200/90 bg-sky-50/85'
                                         : 'border-[#6B1D2F]/25 bg-[#EED5DC]/90'
                                     }`}
                                   >
-                                    {isRain && (
-                                      <>
-                                        <img
-                                          src={`${import.meta.env.BASE_URL}assets/aistudio/Screenshot_2026-12-16_at_1.29.52_PM_c1af76e2.png`}
-                                          alt=""
-                                          aria-hidden="true"
-                                          className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
-                                        />
-                                        <div
-                                          aria-hidden="true"
-                                          className="absolute inset-0 bg-gradient-to-br from-slate-950/65 via-slate-900/48 to-slate-950/68 pointer-events-none"
-                                        />
-                                      </>
-                                    )}
-                                    <div className="relative z-10 space-y-2.5">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 text-[14px] min-w-0">
-                                          <span
-                                            className={`font-mono font-bold tabular-nums whitespace-nowrap ${
-                                              isRain
-                                                ? 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]'
-                                                : 'text-slate-900'
-                                            }`}
-                                          >
-                                            {slot.slotId}
-                                          </span>
-                                          <span
-                                            aria-hidden="true"
-                                            className={isRain ? 'text-white/60' : 'text-slate-300'}
-                                          >
-                                            ·
-                                          </span>
-                                          <span
-                                            className={`truncate ${
-                                              isRain
-                                                ? 'text-sky-200 font-semibold drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
-                                                : 'text-rose-700 font-semibold'
-                                            }`}
-                                          >
-                                            {isRain ? 'Session Cancelled' : 'Booked'}
-                                          </span>
-                                        </div>
-
-                                        <div className="text-right font-mono text-[14px] tabular-nums whitespace-nowrap shrink-0">
-                                          {isRain ? (
-                                            <span className="font-bold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
-                                              MYR 0.00
-                                            </span>
-                                          ) : (
-                                            <span className="font-bold text-slate-900">
-                                              {formatMYR(existingBooking.fee)}
-                                            </span>
-                                          )}
-                                        </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 text-[14px] min-w-0">
+                                        <span className="font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                                          {slot.slotId}
+                                        </span>
+                                        <span aria-hidden="true" className="text-slate-300">
+                                          ·
+                                        </span>
+                                        <span
+                                          className={`truncate font-semibold ${
+                                            isRain ? 'text-sky-700' : 'text-rose-700'
+                                          }`}
+                                        >
+                                          {isRain ? 'Session Cancelled' : 'Booked'}
+                                        </span>
                                       </div>
 
-                                      <div
-                                        className={`text-[17px] font-bold tracking-[-0.01em] truncate ${
-                                          isRain
-                                            ? 'text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.7)]'
-                                            : 'text-slate-900'
-                                        }`}
-                                      >
-                                        {existingBooking.playerName}
-                                      </div>
-
-                                      <div
-                                        className={`pt-2.5 border-t flex items-center justify-between gap-2 ${
-                                          isRain ? 'border-white/25' : 'border-rose-900/[0.08]'
-                                        }`}
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            toggleRainCancellation(existingBooking.id)
+                                      <div className="text-right font-mono text-[14px] tabular-nums whitespace-nowrap shrink-0">
+                                        <span
+                                          className={
+                                            isRain
+                                              ? 'font-bold text-sky-900'
+                                              : 'font-bold text-slate-900'
                                           }
-                                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-semibold ios-pressable whitespace-nowrap min-h-[40px] cursor-pointer ${
-                                            isRain
-                                              ? 'bg-white/90 text-slate-800 border border-white/60 hover:bg-white shadow-sm'
-                                              : 'bg-sky-600/12 text-sky-900 hover:bg-sky-600/20'
-                                          }`}
                                         >
-                                          {isRain ? (
-                                            <>
-                                              <RotateCcw className="w-3.5 h-3.5" />
-                                              Restore ({formatMYR(existingBooking.standardFee)})
-                                            </>
-                                          ) : (
-                                            <>
-                                              <CloudRain className="w-3.5 h-3.5" />
-                                              Rain - MYR0
-                                            </>
-                                          )}
-                                        </button>
-
-                                        <button
-                                          type="button"
-                                          onClick={() => deleteBooking(existingBooking.id)}
-                                          className={`inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold rounded-full ios-pressable min-h-[40px] cursor-pointer ${
-                                            isRain
-                                              ? 'text-white/90 bg-slate-950/35 hover:bg-rose-600/75 hover:text-white backdrop-blur-xs'
-                                              : 'text-slate-500 hover:text-rose-700 hover:bg-rose-500/10'
-                                          }`}
-                                          title="Remove booking and free slot"
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                          Remove
-                                        </button>
+                                          {isRain ? 'MYR 0.00' : formatMYR(existingBooking.fee)}
+                                        </span>
                                       </div>
+                                    </div>
+
+                                    <div className="text-[17px] font-bold tracking-[-0.01em] text-slate-900 truncate">
+                                      {existingBooking.playerName}
+                                    </div>
+
+                                    <div
+                                      className={`pt-2.5 border-t flex items-center justify-between gap-2 ${
+                                        isRain ? 'border-sky-900/[0.08]' : 'border-rose-900/[0.08]'
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleRainCancellation(existingBooking.id)
+                                        }
+                                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-semibold ios-pressable whitespace-nowrap min-h-[40px] cursor-pointer ${
+                                          isRain
+                                            ? 'bg-white/90 text-slate-800 border border-slate-900/10 hover:bg-white'
+                                            : 'bg-sky-600/12 text-sky-900 hover:bg-sky-600/20'
+                                        }`}
+                                      >
+                                        {isRain ? (
+                                          <>
+                                            <RotateCcw className="w-3.5 h-3.5" />
+                                            Restore ({formatMYR(existingBooking.standardFee)})
+                                          </>
+                                        ) : (
+                                          <>
+                                            <CloudRain className="w-3.5 h-3.5" />
+                                            Rain - MYR0
+                                          </>
+                                        )}
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteBooking(existingBooking.id)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold text-slate-500 hover:text-rose-700 rounded-full hover:bg-rose-500/10 ios-pressable min-h-[40px] cursor-pointer"
+                                        title="Remove booking and free slot"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        Remove
+                                      </button>
                                     </div>
                                   </div>
                                 );
