@@ -394,6 +394,17 @@ function CourtBookingWorkspace() {
   const [adminPasswordInput, setAdminPasswordInput] = useState<string>('');
   const [adminPasswordError, setAdminPasswordError] = useState<string | null>(null);
 
+  // Password Prompt State for Deleting a Booked Slot
+  const [pendingDeleteBooking, setPendingDeleteBooking] = useState<{
+    id: string;
+    courtId: CourtId;
+    slotId: SlotId;
+    playerName: string;
+  } | null>(null);
+  const [deleteBookingPasswordInput, setDeleteBookingPasswordInput] = useState<string>('');
+  const [deleteBookingPasswordError, setDeleteBookingPasswordError] = useState<string | null>(null);
+  const [isDeletingBooking, setIsDeletingBooking] = useState<boolean>(false);
+
   // Official Receipt Popup Modal State
   const [receiptPlayerId, setReceiptPlayerId] = useState<string | null>(null);
   const [isDownloadingReceipt, setIsDownloadingReceipt] = useState<boolean>(false);
@@ -748,6 +759,52 @@ function CourtBookingWorkspace() {
     setClearMonthPasswordError(null);
     setIsClearMonthUnlocked(true);
     setShowClearMonthToggle(true);
+  };
+
+  const openDeleteBookingPasswordModal = (booking: {
+    id: string;
+    courtId: CourtId;
+    slotId: SlotId;
+    playerName: string;
+  }) => {
+    setPendingDeleteBooking({
+      id: booking.id,
+      courtId: booking.courtId,
+      slotId: booking.slotId,
+      playerName: booking.playerName,
+    });
+    setDeleteBookingPasswordInput('');
+    setDeleteBookingPasswordError(null);
+  };
+
+  const closeDeleteBookingPasswordModal = () => {
+    if (isDeletingBooking) return;
+    setPendingDeleteBooking(null);
+    setDeleteBookingPasswordInput('');
+    setDeleteBookingPasswordError(null);
+  };
+
+  const handleVerifyDeleteBookingPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingDeleteBooking) return;
+    const expectedPassword = getDefaultAdminPasswordDDMMYYYY();
+    if (deleteBookingPasswordInput.trim() !== expectedPassword) {
+      setDeleteBookingPasswordError('Incorrect password.');
+      return;
+    }
+    setIsDeletingBooking(true);
+    try {
+      await deleteBooking(pendingDeleteBooking.id);
+      setPendingDeleteBooking(null);
+      setDeleteBookingPasswordInput('');
+      setDeleteBookingPasswordError(null);
+    } catch (err) {
+      setDeleteBookingPasswordError(
+        err instanceof Error ? err.message : 'Failed to remove booking.'
+      );
+    } finally {
+      setIsDeletingBooking(false);
+    }
   };
 
   const handleClearCurrentMonthBookings = async () => {
@@ -2186,7 +2243,7 @@ function CourtBookingWorkspace() {
 
                                       <button
                                         type="button"
-                                        onClick={() => deleteBooking(existingBooking.id)}
+                                        onClick={() => openDeleteBookingPasswordModal(existingBooking)}
                                         className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold text-slate-500 hover:text-rose-700 rounded-full hover:bg-rose-500/10 ios-pressable min-h-[40px] cursor-pointer"
                                         title="Remove booking and free slot"
                                       >
@@ -2726,7 +2783,7 @@ function CourtBookingWorkspace() {
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => deleteBooking(b.id)}
+                                  onClick={() => openDeleteBookingPasswordModal(b)}
                                   className="w-8 h-8 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 flex items-center justify-center ios-pressable cursor-pointer"
                                   title="Delete booking"
                                 >
@@ -3717,6 +3774,115 @@ function CourtBookingWorkspace() {
                     className="px-5 py-2.5 text-[14px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(225,29,72,0.35)] min-h-[44px] cursor-pointer"
                   >
                     Unlock
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Booking Password Confirmation Popup Sheet (iOS 27 Liquid Glass — No Clue) */}
+      <AnimatePresence>
+        {pendingDeleteBooking && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={closeDeleteBookingPasswordModal}
+            className="fixed inset-0 z-50 bg-slate-950/38 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-booking-password-modal-title"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white/92 backdrop-blur-2xl border border-white/80 rounded-t-[32px] sm:rounded-[28px] max-w-md w-full p-6 space-y-5 shadow-[0_24px_64px_-12px_rgba(15,23,42,0.28)]"
+            >
+              <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                <div className="w-10 h-1 rounded-full bg-slate-900/15" />
+              </div>
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-[14px] bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-700 shrink-0">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="delete-booking-password-modal-title"
+                      className="text-[17px] font-bold tracking-[-0.02em] text-slate-900 font-display"
+                    >
+                      Password Required
+                    </h3>
+                    <p className="text-[13px] text-slate-500 mt-0.5 leading-snug">
+                      Enter password to remove{' '}
+                      <span className="font-semibold text-slate-700">
+                        {pendingDeleteBooking.playerName}
+                      </span>{' '}
+                      ({pendingDeleteBooking.courtId} · {pendingDeleteBooking.slotId}).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeDeleteBookingPasswordModal}
+                  className="w-9 h-9 rounded-full bg-slate-900/[0.06] hover:bg-slate-900/[0.11] text-slate-500 hover:text-slate-800 flex items-center justify-center ios-pressable shrink-0 cursor-pointer"
+                  aria-label="Close password dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleVerifyDeleteBookingPassword} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="delete-booking-password-input"
+                    className="block text-[13px] font-semibold text-slate-600"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="delete-booking-password-input"
+                    type="password"
+                    autoFocus
+                    required
+                    value={deleteBookingPasswordInput}
+                    onChange={(e) => {
+                      setDeleteBookingPasswordInput(e.target.value);
+                      if (deleteBookingPasswordError) setDeleteBookingPasswordError(null);
+                    }}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-[15px] font-mono ios-field rounded-[14px] min-h-[46px]"
+                  />
+                </div>
+
+                {deleteBookingPasswordError && (
+                  <div className="p-3 bg-rose-500/10 border border-rose-500/25 rounded-[14px] text-[13px] font-medium text-rose-800">
+                    {deleteBookingPasswordError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isDeletingBooking}
+                    onClick={closeDeleteBookingPasswordModal}
+                    className="px-4 py-2.5 text-[14px] font-semibold text-slate-600 bg-slate-900/[0.06] hover:bg-slate-900/[0.1] rounded-full ios-pressable min-h-[44px] cursor-pointer disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isDeletingBooking}
+                    className="px-5 py-2.5 text-[14px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-full ios-pressable shadow-[0_4px_14px_-2px_rgba(225,29,72,0.35)] min-h-[44px] cursor-pointer disabled:opacity-60"
+                  >
+                    {isDeletingBooking ? 'Removing...' : 'Confirm Remove'}
                   </button>
                 </div>
               </form>
