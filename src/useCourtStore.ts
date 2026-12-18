@@ -1037,7 +1037,7 @@ export function useCourtStore() {
     }
   }, []);
 
-  // 12. Upload or Replace Payment Slip (Proof of Payment Image)
+  // 12. Upload, Add Another, or Replace Payment Slip (Proof of Payment Image)
   const uploadPaymentSlip = useCallback(
     async (params: {
       month: string;
@@ -1046,8 +1046,19 @@ export function useCourtStore() {
       fileName: string;
       mimeType: PaymentSlipMimeType;
       imageDataUrl: string;
-    }): Promise<void> => {
-      const { month, playerId, playerName, fileName, mimeType, imageDataUrl } = params;
+      slipId?: string;
+      createNew?: boolean;
+    }): Promise<string> => {
+      const {
+        month,
+        playerId,
+        playerName,
+        fileName,
+        mimeType,
+        imageDataUrl,
+        slipId: explicitSlipId,
+        createNew = false,
+      } = params;
       if (!VALIDATION_CONSTRAINTS.MONTH_REGEX.test(month)) {
         throw new Error('Invalid billing month.');
       }
@@ -1055,7 +1066,16 @@ export function useCourtStore() {
         throw new Error('Payment slip image is too large. Please try another image.');
       }
 
-      const slipId = makePaymentSlipDocId(month, playerId);
+      const slipId = explicitSlipId
+        ? sanitizeId(explicitSlipId)
+        : createNew
+        ? makePaymentSlipDocId(
+            month,
+            playerId,
+            `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+          )
+        : makePaymentSlipDocId(month, playerId);
+
       const cleanPlayerName =
         playerName.trim().slice(0, VALIDATION_CONSTRAINTS.PLAYER_NAME_MAX) || 'Player';
       const cleanFileName =
@@ -1115,34 +1135,36 @@ export function useCourtStore() {
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `paymentSlips/${slipId}`);
       }
+
+      return slipId;
     },
     []
   );
 
-  // 13. Fetch Full Payment Slip Image On-Demand
+  // 13. Fetch Full Payment Slip Image On-Demand by Slip ID
   const getPaymentSlipFile = useCallback(
-    async (month: string, playerId: string): Promise<PaymentSlipFile | null> => {
-      const slipId = makePaymentSlipDocId(month, playerId);
+    async (slipId: string): Promise<PaymentSlipFile | null> => {
+      const cleanId = sanitizeId(slipId);
       try {
-        const snap = await getDoc(doc(db, 'paymentSlipFiles', slipId));
+        const snap = await getDoc(doc(db, 'paymentSlipFiles', cleanId));
         if (!snap.exists()) return null;
         return {
           ...(snap.data() as Omit<PaymentSlipFile, 'id'>),
           id: snap.id,
         };
       } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `paymentSlipFiles/${slipId}`);
+        handleFirestoreError(err, OperationType.GET, `paymentSlipFiles/${cleanId}`);
         return null;
       }
     },
     []
   );
 
-  // 14. Delete Payment Slip (Metadata + Image Payload)
-  const deletePaymentSlip = useCallback(async (month: string, playerId: string): Promise<void> => {
-    const slipId = makePaymentSlipDocId(month, playerId);
-    const metaRef = doc(db, 'paymentSlips', slipId);
-    const fileRef = doc(db, 'paymentSlipFiles', slipId);
+  // 14. Delete Payment Slip (Metadata + Image Payload) by Slip ID
+  const deletePaymentSlip = useCallback(async (slipId: string): Promise<void> => {
+    const cleanId = sanitizeId(slipId);
+    const metaRef = doc(db, 'paymentSlips', cleanId);
+    const fileRef = doc(db, 'paymentSlipFiles', cleanId);
     try {
       const [metaSnap, fileSnap] = await Promise.all([getDoc(metaRef), getDoc(fileRef)]);
       const batch = writeBatch(db);
@@ -1156,7 +1178,7 @@ export function useCourtStore() {
         await batch.commit();
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `paymentSlips/${slipId}`);
+      handleFirestoreError(err, OperationType.DELETE, `paymentSlips/${cleanId}`);
     }
   }, []);
 

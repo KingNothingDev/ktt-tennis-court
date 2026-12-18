@@ -1006,18 +1006,37 @@ function CourtBookingWorkspace() {
     setEditingMonthlyPlayerId(null);
   };
 
-  // Payment Slip Proof-of-Payment Map & Modal State
-  const monthlyPaymentSlipMap = useMemo(() => {
-    const map = new Map<string, PaymentSlip>();
+  // Payment Slip Proof-of-Payment Map (supports multiple slips for Guest players) & Modal State
+  const monthlyPaymentSlipsMap = useMemo(() => {
+    const map = new Map<string, PaymentSlip[]>();
     for (const slip of paymentSlips) {
       if (slip.month === selectedMonth) {
-        map.set(slip.playerId, slip);
+        const list = map.get(slip.playerId) || [];
+        list.push(slip);
+        map.set(slip.playerId, list);
       }
+    }
+    const getSortTime = (val: unknown): number => {
+      if (val && typeof val === 'object' && 'seconds' in val && typeof (val as { seconds: unknown }).seconds === 'number') {
+        return (val as { seconds: number }).seconds;
+      }
+      return 0;
+    };
+    for (const [playerId, list] of map.entries()) {
+      list.sort((a, b) => {
+        const tA = getSortTime(a.createdAt);
+        const tB = getSortTime(b.createdAt);
+        if (tA !== tB) return tA - tB;
+        return a.id.localeCompare(b.id);
+      });
+      map.set(playerId, list);
     }
     return map;
   }, [paymentSlips, selectedMonth]);
 
   const [slipModalPlayerId, setSlipModalPlayerId] = useState<string | null>(null);
+  const [activeSlipId, setActiveSlipId] = useState<string | null>(null);
+  const [slipUploadMode, setSlipUploadMode] = useState<'add' | 'replace'>('add');
   const [loadedSlipFile, setLoadedSlipFile] = useState<PaymentSlipFile | null>(null);
   const [isLoadingSlipFile, setIsLoadingSlipFile] = useState(false);
   const [pendingSlipUpload, setPendingSlipUpload] = useState<{
@@ -1037,12 +1056,31 @@ function CourtBookingWorkspace() {
     return monthlyPlayerSummaries.find((r) => r.playerId === slipModalPlayerId) || null;
   }, [slipModalPlayerId, monthlyPlayerSummaries]);
 
-  const slipModalMeta = useMemo(() => {
-    if (!slipModalPlayerId) return null;
-    return monthlyPaymentSlipMap.get(slipModalPlayerId) || null;
-  }, [slipModalPlayerId, monthlyPaymentSlipMap]);
+  const slipModalSlips = useMemo(() => {
+    if (!slipModalPlayerId) return [];
+    return monthlyPaymentSlipsMap.get(slipModalPlayerId) || [];
+  }, [slipModalPlayerId, monthlyPaymentSlipsMap]);
 
-  const openPaymentSlipModal = async (row: PlayerMonthlySummary) => {
+  const loadSlipFileById = async (slipId: string) => {
+    setIsLoadingSlipFile(true);
+    setLoadedSlipFile(null);
+    setSlipModalError(null);
+    try {
+      const fileDoc = await getPaymentSlipFile(slipId);
+      setLoadedSlipFile(fileDoc);
+    } catch (err) {
+      setSlipModalError(
+        err instanceof Error ? err.message : 'Unable to load payment slip image.'
+      );
+    } finally {
+      setIsLoadingSlipFile(false);
+    }
+  };
+
+  const openPaymentSlipModal = async (
+    row: PlayerMonthlySummary,
+    mode: 'view' | 'add' = 'view'
+  ) => {
     setSlipModalPlayerId(row.playerId);
     setPendingSlipUpload(null);
     setLoadedSlipFile(null);
@@ -1050,26 +1088,33 @@ function CourtBookingWorkspace() {
     setSlipModalError(null);
     setSlipModalSuccess(null);
 
-    const existingMeta = monthlyPaymentSlipMap.get(row.playerId);
-    if (existingMeta) {
-      setIsLoadingSlipFile(true);
-      try {
-        const fileDoc = await getPaymentSlipFile(selectedMonth, row.playerId);
-        setLoadedSlipFile(fileDoc);
-      } catch (err) {
-        setSlipModalError(
-          err instanceof Error ? err.message : 'Unable to load payment slip image.'
-        );
-      } finally {
-        setIsLoadingSlipFile(false);
-      }
-    } else {
+    const existingSlips = monthlyPaymentSlipsMap.get(row.playerId) || [];
+    if (mode === 'add' || existingSlips.length === 0) {
+      setActiveSlipId(null);
+      setSlipUploadMode('add');
       setIsLoadingSlipFile(false);
+      return;
     }
+
+    const firstSlip = existingSlips[0];
+    setActiveSlipId(firstSlip.id);
+    setSlipUploadMode('replace');
+    await loadSlipFileById(firstSlip.id);
   };
 
-  const closePaymentSlipModal = () => {
-    setSlipModalPlayerId(null);
+  const handleSelectExistingSlipTab = async (slipId: string) => {
+    setActiveSlipId(slipId);
+    setSlipUploadMode('replace');
+    setPendingSlipUpload(null);
+    setConfirmDeleteSlip(false);
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+    await loadSlipFileById(slipId);
+  };
+
+  const handleStartAddAnotherSlip = () => {
+    setActiveSlipId(null);
+    setSlipUploadMode('add');
     setLoadedSlipFile(null);
     setPendingSlipUpload(null);
     setConfirmDeleteSlip(false);
@@ -1077,8 +1122,24 @@ function CourtBookingWorkspace() {
     setSlipModalSuccess(null);
   };
 
-  const handleSelectSlipFile = async (file: File | null) => {
+  const closePaymentSlipModal = () => {
+    setSlipModalPlayerId(null);
+    setActiveSlipId(null);
+    setLoadedSlipFile(null);
+    setPendingSlipUpload(null);
+    setConfirmDeleteSlip(false);
+    setSlipModalError(null);
+    setSlipModalSuccess(null);
+  };
+
+  const handleSelectSlipFile = async (
+    file: File | null,
+    overrideMode?: 'add' | 'replace'
+  ) => {
     if (!file) return;
+    if (overrideMode) {
+      setSlipUploadMode(overrideMode);
+    }
     setSlipModalError(null);
     setSlipModalSuccess(null);
     setConfirmDeleteSlip(false);
@@ -1101,16 +1162,22 @@ function CourtBookingWorkspace() {
     setSlipModalSuccess(null);
     setIsUploadingSlip(true);
     try {
-      await uploadPaymentSlip({
+      const existingSlips = monthlyPaymentSlipsMap.get(slipModalPlayer.playerId) || [];
+      const isReplace = slipUploadMode === 'replace' && Boolean(activeSlipId);
+      const savedSlipId = await uploadPaymentSlip({
         month: selectedMonth,
         playerId: slipModalPlayer.playerId,
         playerName: slipModalPlayer.playerName,
         fileName: pendingSlipUpload.fileName,
         mimeType: pendingSlipUpload.mimeType,
         imageDataUrl: pendingSlipUpload.imageDataUrl,
+        slipId: isReplace && activeSlipId ? activeSlipId : undefined,
+        createNew: !isReplace && existingSlips.length > 0,
       });
+      setActiveSlipId(savedSlipId);
+      setSlipUploadMode('replace');
       setLoadedSlipFile({
-        id: `${selectedMonth}_${slipModalPlayer.playerId}`,
+        id: savedSlipId,
         clubId: 'court_club_main',
         month: selectedMonth,
         playerId: slipModalPlayer.playerId,
@@ -1131,15 +1198,26 @@ function CourtBookingWorkspace() {
   };
 
   const handleDeletePaymentSlip = async () => {
-    if (!slipModalPlayer) return;
+    if (!slipModalPlayer || !activeSlipId) return;
     setSlipModalError(null);
     setSlipModalSuccess(null);
     setIsDeletingSlip(true);
     try {
-      await deletePaymentSlip(selectedMonth, slipModalPlayer.playerId);
-      setLoadedSlipFile(null);
+      const deletedId = activeSlipId;
+      await deletePaymentSlip(deletedId);
+      const remainingSlips = slipModalSlips.filter((s) => s.id !== deletedId);
       setPendingSlipUpload(null);
       setConfirmDeleteSlip(false);
+      if (remainingSlips.length > 0) {
+        const nextSlip = remainingSlips[0];
+        setActiveSlipId(nextSlip.id);
+        setSlipUploadMode('replace');
+        await loadSlipFileById(nextSlip.id);
+      } else {
+        setActiveSlipId(null);
+        setLoadedSlipFile(null);
+        setSlipUploadMode('add');
+      }
       setSlipModalSuccess('Payment slip removed.');
     } catch (err) {
       setSlipModalError(
@@ -1159,7 +1237,9 @@ function CourtBookingWorkspace() {
       .replace(/[^a-zA-Z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .toLowerCase();
-    link.download = `payment-slip-${selectedMonth}-${safePlayer || 'player'}.jpg`;
+    const slipIdx = slipModalSlips.findIndex((s) => s.id === loadedSlipFile.id);
+    const suffix = slipIdx >= 0 && slipModalSlips.length > 1 ? `-slip${slipIdx + 1}` : '';
+    link.download = `payment-slip-${selectedMonth}-${safePlayer || 'player'}${suffix}.jpg`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -2544,25 +2624,47 @@ function CourtBookingWorkspace() {
                                       View Receipt
                                     </button>
                                   )}
-                                  {monthlyPaymentSlipMap.has(row.playerId) ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openPaymentSlipModal(row)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/14 hover:bg-sky-500/22 ring-1 ring-sky-600/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
-                                    >
-                                      <ImageIcon className="w-3.5 h-3.5" />
-                                      View Payment Slip
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => openPaymentSlipModal(row)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/12 hover:bg-sky-500/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
-                                    >
-                                      <Upload className="w-3.5 h-3.5" />
-                                      Upload Payment Slip
-                                    </button>
-                                  )}
+                                  {(() => {
+                                    const playerSlips =
+                                      monthlyPaymentSlipsMap.get(row.playerId) || [];
+                                    const isGuestPlayer = row.membershipType === 'Guest';
+                                    return (
+                                      <div className="inline-flex items-center gap-1">
+                                        {playerSlips.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => openPaymentSlipModal(row, 'view')}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/14 hover:bg-sky-500/22 ring-1 ring-sky-600/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
+                                          >
+                                            <ImageIcon className="w-3.5 h-3.5" />
+                                            {playerSlips.length > 1
+                                              ? `View Payment Slips (${playerSlips.length})`
+                                              : 'View Payment Slip'}
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => openPaymentSlipModal(row, 'add')}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-semibold text-sky-800 bg-sky-500/12 hover:bg-sky-500/20 rounded-full ios-pressable min-h-[30px] cursor-pointer"
+                                          >
+                                            <Upload className="w-3.5 h-3.5" />
+                                            Upload Payment Slip
+                                          </button>
+                                        )}
+                                        {isGuestPlayer && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openPaymentSlipModal(row, 'add')}
+                                            title="Upload another payment slip"
+                                            aria-label={`Upload another payment slip for ${row.playerName}`}
+                                            className="inline-flex items-center justify-center w-[30px] h-[30px] text-sky-800 bg-sky-500/14 hover:bg-sky-500/24 ring-1 ring-sky-600/25 rounded-full ios-pressable cursor-pointer shrink-0"
+                                          >
+                                            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   <button
                                     type="button"
                                     onClick={() => startEditMonthlyRow(row)}
@@ -4486,7 +4588,7 @@ function CourtBookingWorkspace() {
               <div className="px-6 py-5 border-b border-slate-900/[0.07] flex items-start justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-[14px] bg-sky-500/14 text-sky-700 flex items-center justify-center shrink-0 mt-0.5">
-                    {slipModalMeta ? (
+                    {slipModalSlips.length > 0 && activeSlipId ? (
                       <ImageIcon className="w-5 h-5" />
                     ) : (
                       <Upload className="w-5 h-5" />
@@ -4516,6 +4618,44 @@ function CourtBookingWorkspace() {
 
               {/* Modal Body */}
               <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+                {/* Multi-Slip Selector Tabs (shown when multiple slips exist or Guest player has existing slips) */}
+                {(slipModalSlips.length > 1 ||
+                  (slipModalPlayer.membershipType === 'Guest' && slipModalSlips.length > 0)) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {slipModalSlips.map((slip, index) => {
+                      const isActive = activeSlipId === slip.id;
+                      return (
+                        <button
+                          key={slip.id}
+                          type="button"
+                          onClick={() => handleSelectExistingSlipTab(slip.id)}
+                          className={`px-3 py-1.5 text-[12px] font-semibold rounded-full ios-pressable cursor-pointer ${
+                            isActive
+                              ? 'bg-sky-700 text-white shadow-xs'
+                              : 'bg-slate-900/[0.06] text-slate-700 hover:bg-slate-900/[0.11]'
+                          }`}
+                        >
+                          Slip {index + 1}
+                        </button>
+                      );
+                    })}
+                    {slipModalPlayer.membershipType === 'Guest' && (
+                      <button
+                        type="button"
+                        onClick={handleStartAddAnotherSlip}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold rounded-full ios-pressable cursor-pointer ${
+                          activeSlipId === null
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : 'bg-sky-500/14 text-sky-800 hover:bg-sky-500/22 ring-1 ring-sky-600/20'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Add Slip</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Pending new image preview before upload */}
                 {pendingSlipUpload ? (
                   <div className="space-y-3.5">
@@ -4574,7 +4714,7 @@ function CourtBookingWorkspace() {
                       Loading payment slip image...
                     </p>
                   </div>
-                ) : loadedSlipFile ? (
+                ) : loadedSlipFile && activeSlipId ? (
                   <div className="space-y-3.5">
                     <div className="rounded-[20px] overflow-hidden border border-slate-900/[0.08] bg-slate-900/[0.03] p-2">
                       <img
@@ -4644,7 +4784,7 @@ function CourtBookingWorkspace() {
                               onChange={(e) => {
                                 const f = e.target.files?.[0] || null;
                                 e.target.value = '';
-                                void handleSelectSlipFile(f);
+                                void handleSelectSlipFile(f, 'replace');
                               }}
                             />
                           </label>
@@ -4658,7 +4798,7 @@ function CourtBookingWorkspace() {
                     onDrop={(e) => {
                       e.preventDefault();
                       const droppedFile = e.dataTransfer.files?.[0] || null;
-                      void handleSelectSlipFile(droppedFile);
+                      void handleSelectSlipFile(droppedFile, 'add');
                     }}
                     className="block rounded-[22px] border-2 border-dashed border-sky-600/30 bg-sky-500/[0.05] hover:bg-sky-500/[0.09] hover:border-sky-600/50 transition-colors p-8 text-center cursor-pointer"
                   >
@@ -4670,7 +4810,7 @@ function CourtBookingWorkspace() {
                       onChange={(e) => {
                         const f = e.target.files?.[0] || null;
                         e.target.value = '';
-                        void handleSelectSlipFile(f);
+                        void handleSelectSlipFile(f, 'add');
                       }}
                     />
                     <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/15 text-sky-700 flex items-center justify-center mb-3">
@@ -4679,6 +4819,8 @@ function CourtBookingWorkspace() {
                     <p className="text-[15px] font-bold text-slate-900">
                       {isCompressingSlip
                         ? 'Preparing payment slip image...'
+                        : slipModalSlips.length > 0
+                        ? `Tap or drop payment slip #${slipModalSlips.length + 1} here`
                         : 'Tap or drop payment slip image here'}
                     </p>
                     <p className="text-[13px] text-slate-500 mt-1">

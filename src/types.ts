@@ -216,7 +216,14 @@ export function makeMonthlyAdjustmentDocId(month: string, playerId: string): str
   return sanitizeId(`${month}_${playerId}`);
 }
 
-export function makePaymentSlipDocId(month: string, playerId: string): string {
+export function makePaymentSlipDocId(
+  month: string,
+  playerId: string,
+  uniqueSuffix?: string
+): string {
+  if (uniqueSuffix) {
+    return sanitizeId(`${month}_${playerId}_${uniqueSuffix}`);
+  }
   return sanitizeId(`${month}_${playerId}`);
 }
 
