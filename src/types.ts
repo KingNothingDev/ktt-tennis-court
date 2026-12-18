@@ -129,6 +129,52 @@ export interface PaymentSlipFile {
   updatedAt?: unknown;
 }
 
+export type BudgetEntryType = 'income' | 'expense';
+
+export interface BudgetYearSetting {
+  id: string; // `budget_${year}`
+  clubId: string;
+  year: string; // YYYY
+  lastYearBalance: number; // MYR
+  notes: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BudgetEntry {
+  id: string;
+  clubId: string;
+  year: string; // YYYY
+  date: string; // YYYY-MM-DD
+  entryType: BudgetEntryType;
+  category: string;
+  title: string;
+  amount: number; // MYR
+  notes: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_INCOME_CATEGORIES = [
+  'Sponsorship',
+  'Membership Fee',
+  'Tournament Registration',
+  'Club Donation',
+  'Government / Sports Grant',
+  'Other Income',
+] as const;
+
+export const DEFAULT_EXPENSE_CATEGORIES = [
+  'Maintenance',
+  'Tournament',
+  'Meals',
+  'Utilities & Floodlights',
+  'Court Equipment & Balls',
+  'Other Expense',
+] as const;
+
 export const COURTS: CourtId[] = ['Court A', 'Court B'];
 
 export const DEFAULT_SLOTS: Omit<SlotPricing, 'clubId' | 'updatedBy' | 'createdAt' | 'updatedAt'>[] = [
@@ -188,6 +234,7 @@ export const VALIDATION_CONSTRAINTS = {
   ID_REGEX: /^[a-zA-Z0-9_-]+$/,
   DATE_REGEX: /^\d{4}-\d{2}-\d{2}$/,
   MONTH_REGEX: /^\d{4}-\d{2}$/,
+  YEAR_REGEX: /^\d{4}$/,
   PLAYER_NAME_MAX: 80,
   MEMBERSHIP_CODE_MAX: 24,
   BOOKING_NOTES_MAX: 200,
@@ -198,6 +245,11 @@ export const VALIDATION_CONSTRAINTS = {
   MAINT_NOTES_MAX: 300,
   SLIP_FILENAME_MAX: 120,
   SLIP_DATA_URL_MAX: 350000,
+  BUDGET_CATEGORY_MAX: 60,
+  BUDGET_TITLE_MAX: 120,
+  BUDGET_NOTES_MAX: 300,
+  BUDGET_SETTING_NOTES_MAX: 200,
+  MAX_BUDGET_AMOUNT: 10000000,
   MAX_SLOT_FEE: 10000,
   MAX_MONTHLY_TOTAL: 100000,
 } as const;
@@ -225,6 +277,10 @@ export function makePaymentSlipDocId(
     return sanitizeId(`${month}_${playerId}_${uniqueSuffix}`);
   }
   return sanitizeId(`${month}_${playerId}`);
+}
+
+export function makeBudgetSettingDocId(year: string): string {
+  return sanitizeId(`budget_${year}`);
 }
 
 export function formatMYR(amount: number): string {

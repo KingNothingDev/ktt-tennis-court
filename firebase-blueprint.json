@@ -555,6 +555,143 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BudgetYearSetting": {
+      "title": "BudgetYearSetting",
+      "description": "Annual opening balance brought forward from the previous year for the club budget report.",
+      "type": "object",
+      "properties": {
+        "clubId": {
+          "type": "string",
+          "description": "Relational club scope identifier.",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "year": {
+          "type": "string",
+          "description": "Budget year in YYYY format.",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^\\d{4}$"
+        },
+        "lastYearBalance": {
+          "type": "number",
+          "description": "Balance brought forward from the previous year in MYR."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional audit or carry-forward note.",
+          "maxLength": 200
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Actor ID who last updated the opening balance.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "clubId",
+        "year",
+        "lastYearBalance",
+        "notes",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BudgetEntry": {
+      "title": "BudgetEntry",
+      "description": "Club financial ledger entry representing custom income or expenses for the Budget Report.",
+      "type": "object",
+      "properties": {
+        "clubId": {
+          "type": "string",
+          "description": "Relational club scope identifier.",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "year": {
+          "type": "string",
+          "description": "Budget year in YYYY format.",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^\\d{4}$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Transaction date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "entryType": {
+          "type": "string",
+          "description": "Classification of the budget entry.",
+          "enum": ["income", "expense"],
+          "maxLength": 12
+        },
+        "category": {
+          "type": "string",
+          "description": "Income type or expense category (e.g. Sponsorship, Maintenance, Tournament, Meals, or custom).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "description": "Description of the income or expense item.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction amount in MYR."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional remarks or reference details.",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Actor ID who recorded the entry.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "clubId",
+        "year",
+        "date",
+        "entryType",
+        "category",
+        "title",
+        "amount",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -589,6 +726,14 @@
     "/paymentSlipFiles/{slipId}": {
       "schema": { "$ref": "#/entities/PaymentSlipFile" },
       "description": "Compressed proof-of-payment slip image payloads loaded on demand."
+    },
+    "/budgetSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/BudgetYearSetting" },
+      "description": "Annual brought-forward balance settings keyed by budget year."
+    },
+    "/budgetEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/BudgetEntry" },
+      "description": "Club income and expense entries for the Budget Report."
     }
   }
 }

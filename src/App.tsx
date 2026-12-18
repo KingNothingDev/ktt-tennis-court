@@ -30,8 +30,10 @@ import {
   Sun,
   Upload,
   Image as ImageIcon,
+  Wallet,
 } from 'lucide-react';
 import { useCourtStore } from './useCourtStore';
+import { BudgetReportTab } from './BudgetReportTab';
 import {
   COURTS,
   CourtId,
@@ -122,7 +124,7 @@ class FirestoreErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundary
   }
 }
 
-type ActiveTab = 'booking' | 'monthly' | 'maintenance' | 'admin';
+type ActiveTab = 'booking' | 'monthly' | 'maintenance' | 'admin' | 'budget';
 
 function getTodayStr(): string {
   const now = new Date();
@@ -302,6 +304,8 @@ function CourtBookingWorkspace() {
     monthlyAdjustments,
     maintenanceTasks,
     paymentSlips,
+    budgetSettings,
+    budgetEntries,
     addPlayer,
     updatePlayer,
     deletePlayer,
@@ -319,6 +323,10 @@ function CourtBookingWorkspace() {
     uploadPaymentSlip,
     getPaymentSlipFile,
     deletePaymentSlip,
+    saveBudgetYearSetting,
+    addBudgetEntry,
+    updateBudgetEntry,
+    deleteBudgetEntry,
   } = useCourtStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('booking');
@@ -341,12 +349,15 @@ function CourtBookingWorkspace() {
     }
   }, [darkMode]);
 
-  // Protected Tabs Lock State (Maintenance & Admin & Rates require password to enable)
+  // Protected Tabs Lock State (Maintenance, Admin & Rates, and Budget Report require password)
   const [unlockedProtectedTabs, setUnlockedProtectedTabs] = useState<{
     maintenance: boolean;
     admin: boolean;
-  }>({ maintenance: false, admin: false });
-  const [pendingUnlockTab, setPendingUnlockTab] = useState<'maintenance' | 'admin' | null>(null);
+    budget: boolean;
+  }>({ maintenance: false, admin: false, budget: false });
+  const [pendingUnlockTab, setPendingUnlockTab] = useState<
+    'maintenance' | 'admin' | 'budget' | null
+  >(null);
   const [tabPasswordInput, setTabPasswordInput] = useState<string>('');
   const [tabPasswordError, setTabPasswordError] = useState<string | null>(null);
 
@@ -721,7 +732,7 @@ function CourtBookingWorkspace() {
     return bookings.filter((b) => b.month === activeClearTargetMonth).length;
   }, [bookings, activeClearTargetMonth]);
 
-  const handleRequestProtectedTab = (tab: 'maintenance' | 'admin') => {
+  const handleRequestProtectedTab = (tab: 'maintenance' | 'admin' | 'budget') => {
     if (unlockedProtectedTabs[tab]) {
       setActiveTab(tab);
       return;
@@ -1593,8 +1604,8 @@ function CourtBookingWorkspace() {
             <span className="truncate max-w-[180px] sm:max-w-none">KELAB TENIS TAIPING</span>
           </a>
 
-          {/* Zone 2: 4 clean single-line navigation links */}
-          <nav className="hidden md:flex items-center gap-7 text-[15px] font-medium text-[#4E759B]">
+          {/* Zone 2: 5 clean single-line navigation links */}
+          <nav className="hidden md:flex items-center gap-6 text-[15px] font-medium text-[#4E759B]">
             <button
               type="button"
               onClick={() => setActiveTab('booking')}
@@ -1657,6 +1668,26 @@ function CourtBookingWorkspace() {
               {!unlockedProtectedTabs.admin && <Lock className="w-3.5 h-3.5 shrink-0" />}
               <span>Admin & Rates</span>
             </button>
+            <button
+              type="button"
+              aria-disabled={!unlockedProtectedTabs.budget}
+              onClick={() => handleRequestProtectedTab('budget')}
+              title={
+                unlockedProtectedTabs.budget
+                  ? 'Budget Report'
+                  : 'Locked — click to enter password and view'
+              }
+              className={`py-2 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                !unlockedProtectedTabs.budget
+                  ? 'border-transparent text-[#4E759B]/65 hover:text-[#4E759B]'
+                  : activeTab === 'budget'
+                  ? 'border-[#6B1D2F] text-[#E86320] font-semibold'
+                  : 'border-transparent text-[#4E759B] hover:text-[#3B6287] hover:border-[#4E759B]/50'
+              }`}
+            >
+              {!unlockedProtectedTabs.budget && <Lock className="w-3.5 h-3.5 shrink-0" />}
+              <span>Budget Report</span>
+            </button>
           </nav>
 
           {/* Zone 3: iOS Dark Mode Toggle Switch */}
@@ -1702,6 +1733,7 @@ function CourtBookingWorkspace() {
             {activeTab === 'monthly' && 'Monthly Booking And Payment Status'}
             {activeTab === 'maintenance' && 'Court Surface, Maintenance & Event'}
             {activeTab === 'admin' && 'Admin Rates & Player Directory'}
+            {activeTab === 'budget' && 'Club Budget Report'}
           </h1>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px] sm:text-[14px] text-slate-200/90 drop-shadow-[0_1px_6px_rgba(2,6,23,0.75)]">
             <span className="font-semibold text-white">Court A & Court B</span>
@@ -3473,42 +3505,57 @@ function CourtBookingWorkspace() {
             </div>
           </motion.div>
         )}
+
+        {/* TAB 5: BUDGET REPORT */}
+        {activeTab === 'budget' && unlockedProtectedTabs.budget && (
+          <BudgetReportTab
+            bookings={bookings}
+            monthlyAdjustments={monthlyAdjustments}
+            maintenanceTasks={maintenanceTasks}
+            budgetSettings={budgetSettings}
+            budgetEntries={budgetEntries}
+            saveBudgetYearSetting={saveBudgetYearSetting}
+            addBudgetEntry={addBudgetEntry}
+            updateBudgetEntry={updateBudgetEntry}
+            deleteBudgetEntry={deleteBudgetEntry}
+          />
+        )}
       </main>
 
       {/* iOS 27 Floating Liquid Glass Tab Dock (Visible on Phone/Tablet < md) */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-3 right-3 z-40 h-[62px] rounded-full ios-glass-dock px-1.5 grid grid-cols-4 items-center gap-1"
+        className="md:hidden fixed bottom-[max(12px,env(safe-area-inset-bottom))] left-3 right-3 z-40 h-[62px] rounded-full ios-glass-dock px-1.5 grid grid-cols-5 items-center gap-1"
       >
         <button
           type="button"
           onClick={() => setActiveTab('booking')}
-          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
+          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-all ios-pressable cursor-pointer ${
             activeTab === 'booking'
               ? 'text-emerald-800 bg-emerald-600/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <Calendar className="w-[19px] h-[19px]" />
+          <Calendar className="w-[18px] h-[18px]" />
           <span>Booking</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('monthly')}
-          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
+          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-all ios-pressable cursor-pointer ${
             activeTab === 'monthly'
               ? 'text-emerald-800 bg-emerald-600/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          <FileText className="w-[19px] h-[19px]" />
+          <FileText className="w-[18px] h-[18px]" />
           <span>Monthly</span>
         </button>
         <button
           type="button"
           aria-disabled={!unlockedProtectedTabs.maintenance}
           onClick={() => handleRequestProtectedTab('maintenance')}
-          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
+          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-all ios-pressable cursor-pointer ${
             !unlockedProtectedTabs.maintenance
               ? 'text-slate-400 opacity-75 hover:opacity-100'
               : activeTab === 'maintenance'
@@ -3517,9 +3564,9 @@ function CourtBookingWorkspace() {
           }`}
         >
           {unlockedProtectedTabs.maintenance ? (
-            <Wrench className="w-[19px] h-[19px]" />
+            <Wrench className="w-[18px] h-[18px]" />
           ) : (
-            <Lock className="w-[17px] h-[17px]" />
+            <Lock className="w-[16px] h-[16px]" />
           )}
           <span>Maint.</span>
         </button>
@@ -3527,7 +3574,7 @@ function CourtBookingWorkspace() {
           type="button"
           aria-disabled={!unlockedProtectedTabs.admin}
           onClick={() => handleRequestProtectedTab('admin')}
-          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-all ios-pressable cursor-pointer ${
+          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-all ios-pressable cursor-pointer ${
             !unlockedProtectedTabs.admin
               ? 'text-slate-400 opacity-75 hover:opacity-100'
               : activeTab === 'admin'
@@ -3536,11 +3583,30 @@ function CourtBookingWorkspace() {
           }`}
         >
           {unlockedProtectedTabs.admin ? (
-            <Sliders className="w-[19px] h-[19px]" />
+            <Sliders className="w-[18px] h-[18px]" />
           ) : (
-            <Lock className="w-[17px] h-[17px]" />
+            <Lock className="w-[16px] h-[16px]" />
           )}
           <span>Admin</span>
+        </button>
+        <button
+          type="button"
+          aria-disabled={!unlockedProtectedTabs.budget}
+          onClick={() => handleRequestProtectedTab('budget')}
+          className={`h-[50px] rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-all ios-pressable cursor-pointer ${
+            !unlockedProtectedTabs.budget
+              ? 'text-slate-400 opacity-75 hover:opacity-100'
+              : activeTab === 'budget'
+              ? 'text-emerald-800 bg-emerald-600/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          {unlockedProtectedTabs.budget ? (
+            <Wallet className="w-[18px] h-[18px]" />
+          ) : (
+            <Lock className="w-[16px] h-[16px]" />
+          )}
+          <span>Budget</span>
         </button>
       </nav>
 
@@ -3581,9 +3647,13 @@ function CourtBookingWorkspace() {
                       Password Required
                     </h3>
                     <p className="text-[13px] text-slate-500 mt-0.5 leading-snug">
-                      Enter password to enable{' '}
+                      Enter password to {pendingUnlockTab === 'budget' ? 'view' : 'enable'}{' '}
                       <span className="font-semibold text-slate-700">
-                        {pendingUnlockTab === 'maintenance' ? 'Maintenance' : 'Admin & Rates'}
+                        {pendingUnlockTab === 'maintenance'
+                          ? 'Maintenance'
+                          : pendingUnlockTab === 'admin'
+                          ? 'Admin & Rates'
+                          : 'Budget Report'}
                       </span>
                       .
                     </p>

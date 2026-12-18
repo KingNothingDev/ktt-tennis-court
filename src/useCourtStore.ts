@@ -21,6 +21,9 @@ import {
 } from './firebase';
 import {
   Booking,
+  BudgetEntry,
+  BudgetEntryType,
+  BudgetYearSetting,
   CLUB_ID,
   CourtId,
   DEFAULT_SLOTS,
@@ -29,6 +32,7 @@ import {
   MaintenanceStatus,
   MaintenanceTask,
   makeBookingDocId,
+  makeBudgetSettingDocId,
   makeMonthlyAdjustmentDocId,
   makePaymentSlipDocId,
   MembershipType,
@@ -106,6 +110,8 @@ export function useCourtStore() {
   const [monthlyAdjustments, setMonthlyAdjustments] = useState<MonthlyAdjustment[]>([]);
   const [maintenanceTasks, setMaintenanceTasks] = useState<MaintenanceTask[]>([]);
   const [paymentSlips, setPaymentSlips] = useState<PaymentSlip[]>([]);
+  const [budgetSettings, setBudgetSettings] = useState<BudgetYearSetting[]>([]);
+  const [budgetEntries, setBudgetEntries] = useState<BudgetEntry[]>([]);
 
   // Real-time Firestore listeners active automatically across all devices without login
   useEffect(() => {
@@ -297,6 +303,41 @@ export function useCourtStore() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'paymentSlips')
     );
 
+    const budgetSettingsQuery = query(
+      collection(db, 'budgetSettings'),
+      where('clubId', '==', CLUB_ID),
+      limit(100)
+    );
+    const unsubBudgetSettings = onSnapshot(
+      budgetSettingsQuery,
+      (snapshot) => {
+        const list: BudgetYearSetting[] = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<BudgetYearSetting, 'id'>),
+          id: d.id,
+        }));
+        setBudgetSettings(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'budgetSettings')
+    );
+
+    const budgetEntriesQuery = query(
+      collection(db, 'budgetEntries'),
+      where('clubId', '==', CLUB_ID),
+      limit(1000)
+    );
+    const unsubBudgetEntries = onSnapshot(
+      budgetEntriesQuery,
+      (snapshot) => {
+        const list: BudgetEntry[] = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<BudgetEntry, 'id'>),
+          id: d.id,
+        }));
+        list.sort((a, b) => b.date.localeCompare(a.date));
+        setBudgetEntries(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'budgetEntries')
+    );
+
     return () => {
       unsubPlayers();
       unsubSlots();
@@ -304,6 +345,8 @@ export function useCourtStore() {
       unsubAdjustments();
       unsubMaintenance();
       unsubPaymentSlips();
+      unsubBudgetSettings();
+      unsubBudgetEntries();
     };
   }, []);
 
@@ -1182,6 +1225,178 @@ export function useCourtStore() {
     }
   }, []);
 
+  // 15. Save Annual Last Year Balance Setting
+  const saveBudgetYearSetting = useCallback(
+    async (params: { year: string; lastYearBalance: number; notes?: string }): Promise<void> => {
+      const { year, lastYearBalance, notes = '' } = params;
+      if (!VALIDATION_CONSTRAINTS.YEAR_REGEX.test(year)) {
+        throw new Error('Invalid budget year.');
+      }
+      const safeBalance = Math.max(
+        -VALIDATION_CONSTRAINTS.MAX_BUDGET_AMOUNT,
+        Math.min(VALIDATION_CONSTRAINTS.MAX_BUDGET_AMOUNT, Number(lastYearBalance) || 0)
+      );
+      const cleanNotes = notes.trim().slice(0, VALIDATION_CONSTRAINTS.BUDGET_SETTING_NOTES_MAX);
+      const settingId = makeBudgetSettingDocId(year);
+      const actorId = getActorId();
+      const settingRef = doc(db, 'budgetSettings', settingId);
+
+      try {
+        const snap = await getDoc(settingRef);
+        if (snap.exists()) {
+          await updateDoc(settingRef, {
+            lastYearBalance: safeBalance,
+            notes: cleanNotes,
+            updatedBy: actorId,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(settingRef, {
+            clubId: CLUB_ID,
+            year,
+            lastYearBalance: safeBalance,
+            notes: cleanNotes,
+            updatedBy: actorId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `budgetSettings/${settingId}`);
+      }
+    },
+    []
+  );
+
+  // 16. Add Budget Income / Expense Entry
+  const addBudgetEntry = useCallback(
+    async (params: {
+      date: string;
+      entryType: BudgetEntryType;
+      category: string;
+      title: string;
+      amount: number;
+      notes?: string;
+    }): Promise<void> => {
+      const cleanDate = VALIDATION_CONSTRAINTS.DATE_REGEX.test(params.date)
+        ? params.date
+        : getTodayDateString();
+      const year = cleanDate.slice(0, 4);
+      const cleanCategory = params.category
+        .trim()
+        .slice(0, VALIDATION_CONSTRAINTS.BUDGET_CATEGORY_MAX);
+      if (!cleanCategory) {
+        throw new Error('Category / income type is required.');
+      }
+      const cleanTitle = params.title.trim().slice(0, VALIDATION_CONSTRAINTS.BUDGET_TITLE_MAX);
+      if (!cleanTitle) {
+        throw new Error('Description is required.');
+      }
+      const safeAmount = Math.max(
+        0,
+        Math.min(VALIDATION_CONSTRAINTS.MAX_BUDGET_AMOUNT, Number(params.amount) || 0)
+      );
+      if (safeAmount <= 0) {
+        throw new Error('Amount must be greater than MYR 0.00.');
+      }
+      const cleanNotes = (params.notes || '')
+        .trim()
+        .slice(0, VALIDATION_CONSTRAINTS.BUDGET_NOTES_MAX);
+      const entryId = sanitizeId(
+        `budget_${params.entryType}_${cleanDate}_${Date.now().toString(36)}_${Math.random()
+          .toString(36)
+          .slice(2, 6)}`
+      );
+      const actorId = getActorId();
+
+      try {
+        await setDoc(doc(db, 'budgetEntries', entryId), {
+          clubId: CLUB_ID,
+          year,
+          date: cleanDate,
+          entryType: params.entryType,
+          category: cleanCategory,
+          title: cleanTitle,
+          amount: safeAmount,
+          notes: cleanNotes,
+          createdBy: actorId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `budgetEntries/${entryId}`);
+      }
+    },
+    []
+  );
+
+  // 17. Update Budget Income / Expense Entry
+  const updateBudgetEntry = useCallback(
+    async (
+      entryId: string,
+      params: {
+        date: string;
+        entryType: BudgetEntryType;
+        category: string;
+        title: string;
+        amount: number;
+        notes?: string;
+      }
+    ): Promise<void> => {
+      const cleanId = sanitizeId(entryId);
+      const cleanDate = VALIDATION_CONSTRAINTS.DATE_REGEX.test(params.date)
+        ? params.date
+        : getTodayDateString();
+      const year = cleanDate.slice(0, 4);
+      const cleanCategory = params.category
+        .trim()
+        .slice(0, VALIDATION_CONSTRAINTS.BUDGET_CATEGORY_MAX);
+      if (!cleanCategory) {
+        throw new Error('Category / income type is required.');
+      }
+      const cleanTitle = params.title.trim().slice(0, VALIDATION_CONSTRAINTS.BUDGET_TITLE_MAX);
+      if (!cleanTitle) {
+        throw new Error('Description is required.');
+      }
+      const safeAmount = Math.max(
+        0,
+        Math.min(VALIDATION_CONSTRAINTS.MAX_BUDGET_AMOUNT, Number(params.amount) || 0)
+      );
+      if (safeAmount <= 0) {
+        throw new Error('Amount must be greater than MYR 0.00.');
+      }
+      const cleanNotes = (params.notes || '')
+        .trim()
+        .slice(0, VALIDATION_CONSTRAINTS.BUDGET_NOTES_MAX);
+
+      try {
+        await updateDoc(doc(db, 'budgetEntries', cleanId), {
+          year,
+          date: cleanDate,
+          entryType: params.entryType,
+          category: cleanCategory,
+          title: cleanTitle,
+          amount: safeAmount,
+          notes: cleanNotes,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `budgetEntries/${cleanId}`);
+      }
+    },
+    []
+  );
+
+  // 18. Delete Budget Income / Expense Entry
+  const deleteBudgetEntry = useCallback(async (entryId: string): Promise<void> => {
+    const cleanId = sanitizeId(entryId);
+    try {
+      await deleteDoc(doc(db, 'budgetEntries', cleanId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `budgetEntries/${cleanId}`);
+    }
+  }, []);
+
   return {
     cloudLoading,
     players,
@@ -1190,6 +1405,8 @@ export function useCourtStore() {
     monthlyAdjustments,
     maintenanceTasks,
     paymentSlips,
+    budgetSettings,
+    budgetEntries,
     addPlayer,
     updatePlayer,
     deletePlayer,
@@ -1207,5 +1424,9 @@ export function useCourtStore() {
     uploadPaymentSlip,
     getPaymentSlipFile,
     deletePaymentSlip,
+    saveBudgetYearSetting,
+    addBudgetEntry,
+    updateBudgetEntry,
+    deleteBudgetEntry,
   };
 }

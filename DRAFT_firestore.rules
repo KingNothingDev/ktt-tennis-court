@@ -241,6 +241,50 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBudgetYearSetting(data) {
+      return data.keys().hasAll([
+          'clubId', 'year', 'lastYearBalance', 'notes',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clubId', 'year', 'lastYearBalance', 'notes',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.clubId is string && data.clubId.size() <= 32 && data.clubId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clubId == 'court_club_main' &&
+        data.year is string && data.year.size() == 4 && data.year.matches('^\\d{4}$') &&
+        data.lastYearBalance is number && data.lastYearBalance >= -10000000 && data.lastYearBalance <= 10000000 &&
+        data.notes is string && data.notes.size() <= 200 &&
+        isMatchingActor(data.updatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBudgetEntry(data) {
+      return data.keys().hasAll([
+          'clubId', 'year', 'date', 'entryType', 'category',
+          'title', 'amount', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clubId', 'year', 'date', 'entryType', 'category',
+          'title', 'amount', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.clubId is string && data.clubId.size() <= 32 && data.clubId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clubId == 'court_club_main' &&
+        data.year is string && data.year.size() == 4 && data.year.matches('^\\d{4}$') &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.date[0:4] == data.year &&
+        data.entryType is string && data.entryType.size() <= 12 &&
+        (data.entryType == 'income' || data.entryType == 'expense') &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 10000000 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        isMatchingActor(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 1. Admins Collection
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
@@ -390,6 +434,40 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'mimeType', 'imageDataUrl', 'uploadedBy', 'updatedAt'])
         );
       allow delete: if isValidId(slipId) && (isAdmin() || existing().clubId == 'court_club_main');
+    }
+
+    // 9. Budget Year Settings (Last Year Balance)
+    match /budgetSettings/{settingId} {
+      allow get: if isValidId(settingId) && (resource == null || resource.data.clubId == 'court_club_main');
+      allow list: if resource.data.clubId == 'court_club_main';
+      allow create: if isValidId(settingId) && isValidBudgetYearSetting(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isValidBudgetYearSetting(incoming()) &&
+        incoming().year == existing().year &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastYearBalance', 'notes', 'updatedBy', 'updatedAt'])
+        );
+      allow delete: if isValidId(settingId) && (isAdmin() || existing().clubId == 'court_club_main');
+    }
+
+    // 10. Budget Entries (Custom Income & Expenses)
+    match /budgetEntries/{entryId} {
+      allow get: if isValidId(entryId) && (resource == null || resource.data.clubId == 'court_club_main');
+      allow list: if resource.data.clubId == 'court_club_main';
+      allow create: if isValidId(entryId) && isValidBudgetEntry(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(entryId) && isValidBudgetEntry(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['year', 'date', 'entryType', 'category', 'title', 'amount', 'notes', 'updatedAt'])
+        );
+      allow delete: if isValidId(entryId) && (isAdmin() || existing().clubId == 'court_club_main');
     }
   }
 }
