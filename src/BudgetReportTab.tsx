@@ -266,14 +266,11 @@ export function BudgetReportTab({
     });
   }, [bookings, monthlyAdjustments, selectedYear]);
 
-  const annualRentalIncome = useMemo(
-    () => monthlyRentalRows.reduce((sum, r) => sum + r.totalRental, 0),
-    [monthlyRentalRows]
-  );
   const annualRentalPaid = useMemo(
     () => monthlyRentalRows.reduce((sum, r) => sum + r.paidTotal, 0),
     [monthlyRentalRows]
   );
+  const annualRentalIncome = annualRentalPaid;
   const annualRentalUnpaid = useMemo(
     () => monthlyRentalRows.reduce((sum, r) => sum + r.unpaidTotal, 0),
     [monthlyRentalRows]
@@ -1137,7 +1134,7 @@ export function BudgetReportTab({
                       {formatMYR(row.unpaidTotal)}
                     </td>
                     <td className="py-2.5 pl-3 text-right font-bold text-slate-900 tabular-nums">
-                      {formatMYR(row.totalRental)}
+                      {formatMYR(row.paidTotal)}
                     </td>
                   </tr>
                 ))}
@@ -1153,7 +1150,7 @@ export function BudgetReportTab({
                     {formatMYR(annualRentalUnpaid)}
                   </td>
                   <td className="pt-3 pl-3 text-right text-emerald-800 tabular-nums">
-                    {formatMYR(annualRentalIncome)}
+                    {formatMYR(annualRentalPaid)}
                   </td>
                 </tr>
               </tfoot>
